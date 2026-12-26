@@ -366,8 +366,8 @@ const s7 = (o = {}) => mk({
   ok('#40 logist-10 принимает area 0 authentication message-digest', S.checks(lg, i10).every(t => n10.test(t)), S.checks(lg, i10).filter(t => !n10.test(t)).map(t => t.n).join('; '));
   require('../clients/pharma.js');
   const ph = CLIENTS.find(c => c.id === 'pharma'), i17 = ph.tasks.findIndex(t => t.id === 'pharma-17'), t17 = ph.tasks[i17];
-  const n17 = S.make(ph, i17); S.fault(n17, t17.apply); S.patch(n17, { ...t17.fix, HQ: t17.fix.HQ.replace(/ vrrp 1 priority 110\n/, '') });
-  ok('#40 pharma-17 без priority 110 падает (VRRP RFC 5798)', !t17.tests.every(t => n17.test(t)));
+  const d17 = S.make(ph, i17); S.fault(d17, t17.apply); S.patch(d17, { ...t17.fix, HQ: t17.fix.HQ.replace('decrement 20', 'decrement 10') });
+  ok('#40 pharma-17 с decrement 10: при равенстве Backup не отбирает роль', !d17.test(t17.tests[2]) && d17.test(t17.tests[0]));
   require('../clients/dc.js');
   const dc = CLIENTS.find(c => c.id === 'dc'), i8 = dc.tasks.findIndex(t => t.id === 'dc-8'), t8 = dc.tasks[i8];
   const n8 = S.make(dc, i8); S.fault(n8, t8.apply); S.patch(n8, t8.fix);

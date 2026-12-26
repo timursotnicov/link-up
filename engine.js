@@ -485,7 +485,7 @@ class Net {
       h.st = 'Init'; if (!h.f.up || !h.f.ip || !inNet(ip2n(h.ip), ip2n(h.f.ip), h.f.len)) continue; const k = h.v + h.g + '|' + h.ip, hello = o => !h.f.in || this.pass(h.dev, h.f.in, h.v ? { src: o.f.ip, dst: '224.0.0.18', proto: 'vrrp' } : { src: o.f.ip, dst: h.ver === 2 ? '224.0.0.102' : '224.0.0.2', proto: 'udp', sport: 1985, dport: 1985 });
       const seen = this.bcast(h.f).map(x => x.f), grp = all.filter(o => o.f.up && o.f.ip && inNet(ip2n(o.ip), ip2n(o.f.ip), o.f.len) && o.v === h.v && o.g === h.g && o.ip === h.ip && (o === h || seen.includes(o.f) && o.ver === h.ver && o.au === h.au && hello(o)));
       const best = grp.slice().sort((a, b) => b.pr - a.pr || ip2n(b.f.ip) - ip2n(a.f.ip))[0];
-      let cur = grp.find(o => o.dev === this.rt.hsrp[k]); if (!cur || best !== cur && best.pre && (best.pr > cur.pr || h.v && best.pr === cur.pr)) cur = best;
+      let cur = grp.find(o => o.dev === this.rt.hsrp[k]); if (!cur || best.pr > cur.pr && best.pre) cur = best; /* VRRP: при равном приоритете Backup роль не отбирает, RFC 5798, 6.4.2 */
       h.act = cur; h.st = cur === h ? 'Active' : 'Standby'; h.sb = grp.find(o => o !== cur);
       if (!doing.has(k)) { doing.add(k); h.keep = [k, cur.dev]; }
     }
