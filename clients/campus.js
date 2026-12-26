@@ -86,7 +86,7 @@ ip default-gateway 10.50.1.1` },
       STAFF: { t: 'p', x: 16, y: 41, label: 'Учительская', at: 7, pc: { dhcp: 1 } },
       BOARD: { t: 'p', x: 82, y: 95, label: 'Табло', at: 9, pc: { ip: '10.50.1.66', len: 24, gw: '10.50.1.1', dns: '8.8.8.8' } },
       PROJ: { t: 'p', x: 17, y: 95, label: 'Проектор', at: 11, pc: { ip: '10.50.1.67', len: 24, gw: '10.50.1.1', dns: '8.8.8.8' } },
-      GYM: { t: 's', x: 80, y: 57, label: 'Спортзал', at: 3, ports: ['Gi0/2', 'Gi0/3', 'Gi0/4'], poe: { max: 67, ports: ['Gi0/1', 'Gi0/2', 'Gi0/3', 'Gi0/4'], on: { 'Gi0/1': 15.4 } }, cfg: `hostname GYM
+      GYM: { t: 's', x: 80, y: 57, label: 'Спортзал', at: 3, ports: ['Gi0/2', 'Gi0/3', 'Gi0/4'], poe: { max: 67, ports: ['Gi0/1', 'Gi0/2', 'Gi0/3', 'Gi0/4'], on: { 'Gi0/1': 15.4 }, real: { 'Gi0/1': 15.4 } }, cfg: `hostname GYM
 enable secret 5 $1$oo9A$wgCsO3vWV8nX/PCXDpAQMd
 interface GigabitEthernet0/1
  description camera

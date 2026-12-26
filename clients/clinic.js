@@ -15,7 +15,7 @@ ip default-gateway 10.20.99.1
 line vty 0 4
  login local
  transport input ssh`;
-const SNMP3 = { u: 'watcher', a: 'Corridor-lamp-7', p: 'Quiet-floor-22' }, V3 = 'snmp-server group WATCH v3 priv\nsnmp-server user watcher WATCH v3 auth sha Corridor-lamp-7 priv aes 128 Quiet-floor-22';
+const SNMP3 = { u: 'watcher', aa: 'sha', a: 'Corridor-lamp-7', pa: 'aes 128', p: 'Quiet-floor-22' }, V3 = 'snmp-server group WATCH v3 priv\nsnmp-server user watcher WATCH v3 auth sha Corridor-lamp-7 priv aes 128 Quiet-floor-22';
 (G.CLIENTS ||= []).push({
   id: 'clinic', order: 2, name: 'Клиника «Нортсайд»', field: 'частная клиника', lvl: 2,
   about: 'Трёхэтажное здание: врачи, регистратура, сервер медкарт. Сеть строил Эйтан, он уволился. По вечерам приходит Омер, айтишник по договору, и что-нибудь улучшает.',
@@ -128,7 +128,7 @@ ip route 0.0.0.0 0.0.0.0 10.20.0.1
 line vty 0 4
  login local
  transport input ssh` },
-      ACC1: { t: 's', x: 20, y: 59, label: '2 этаж', rsa: 1, ports: ['Fa0/2'], poe: { max: 370, ports: ['Fa0/1', 'Fa0/2', 'Fa0/3', 'Fa0/4'], on: { 'Fa0/4': 13 } }, cfg: acc('ACC1', '10.20.99.11') + `
+      ACC1: { t: 's', x: 20, y: 59, label: '2 этаж', rsa: 1, ports: ['Fa0/2'], poe: { max: 370, ports: ['Fa0/1', 'Fa0/2', 'Fa0/3', 'Fa0/4'], on: { 'Fa0/4': 13 }, real: { 'Fa0/4': 13 } }, cfg: acc('ACC1', '10.20.99.11') + `
 vlan 10
  name DOCTORS
 interface GigabitEthernet0/1

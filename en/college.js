@@ -260,6 +260,8 @@
  "tasks|college-12|tests|2|x": "An office socket is marked trusted: a laptop in place of the printer could pose as anyone",
  "tasks|college-12|tests|3|n": "Websites open for Gail",
  "tasks|college-12|tests|4|n": "Carter reaches Gail's computer over Wi-Fi",
+ "tasks|college-12|tests|5|n": "Address spoofing on the printer's socket is blocked",
+ "tasks|college-12|tests|5|x": "The ARP list is too broad: someone at the printer's socket can spoof another address or MAC",
  "tasks|college-12|hints|0": "Gail and Carter work, the printer doesn't, yet they share one network. What's different about it? Think about where each of them got their address. On SW1, look at show logging.",
  "tasks|college-12|hints|1": "The check compares ARP with the list in show ip dhcp snooping binding. Only those who got their address by DHCP are on it, and the printer's was typed in. The log says DHCP_SNOOPING_DENY, port Fa0/12, with the printer's MAC and address next to it. Can you tell the switch about that one pair?",
  "tasks|college-12|hints|2": "On SW1: arp access-list PRINTERS, permit ip host 10.60.20.15 mac host 0021.5a7c.1e40, exit, ip arp inspection filter PRINTERS vlan 20. Don't add the word static at the end.",

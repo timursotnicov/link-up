@@ -59,4 +59,13 @@ let o;
 { const SW = { t: 's', cfg: 'interface range Gi0/1 - 24\n switchport mode access', ports: Array.from({ length: 24 }, (_, i) => 'Gi0/' + (i + 1)) }, x = mk({ SW, P: { t: 'p', pc: { ip: '10.0.0.1', len: 24 } } }, [['P', '', 'SW', 'Gi0/7']]); ok('гигабитный коммутатор: Gi0/7 это 7', /Gi0\/7 .*128\.7 /.test(x.g('SW', 'show spanning-tree')) && x.net.pno('SW', 'GigabitEthernet1/0/3') === 3); }
 { const fs = require('fs'); for (const f of fs.readdirSync(__dirname + '/../clients')) require('../clients/' + f); const cl = CLIENTS.find(c => c.id === 'college'), k = cl.tasks.findIndex(t => t.id === 'college-5'), T = fix => { const n = S.make(cl, k); S.fault(n, cl.tasks[k].apply); const b = S.patch(n, { SW1: fix }); return !b.length && S.checks(cl, k).every(t => n.test(t)); };
   ok('college-5: ремонт политикой', T('ipv6 nd raguard policy H\n device-role host\ninterface range Fa0/1 - 4\n ipv6 nd raguard attach-policy H') && T('interface range Fa0/1 - 4\n ipv6 nd raguard')); }
+/* #40: dc-14 требует Root Guard; coffee-5 запрещает обход через maximum 50 */
+{ const dc = CLIENTS.find(c => c.id === 'dc'), i14 = dc.tasks.findIndex(t => t.id === 'dc-14'), t14 = dc.tasks[i14];
+  const nGood = S.make(dc, i14); S.fault(nGood, t14.apply); S.patch(nGood, t14.fix);
+  const nBad = S.make(dc, i14); S.fault(nBad, t14.apply); S.patch(nBad, { DSW1: t14.fix.DSW1 });
+  ok('#40 dc-14 без Root Guard падает, с ним проходит', t14.tests.every(t => nGood.test(t)) && !t14.tests.every(t => nBad.test(t)));
+  const cf = CLIENTS.find(c => c.id === 'coffee'), i5 = cf.tasks.findIndex(t => t.id === 'coffee-5'), t5 = cf.tasks[i5];
+  const cGood = S.make(cf, i5); S.fault(cGood, t5.apply); S.patch(cGood, t5.fix);
+  const cBad = S.make(cf, i5); S.fault(cBad, t5.apply); S.patch(cBad, { SW1: 'interface Fa0/1\n switchport port-security maximum 50\n shutdown\n no shutdown' });
+  ok('#40 coffee-5 с maximum 50 падает, с эталоном проходит', t5.tests.every(t => cGood.test(t)) && !t5.tests.every(t => cBad.test(t))); }
 console.log(bad ? 'ошибок ' + bad : 'всё сошлось'); process.exit(bad ? 1 : 0);

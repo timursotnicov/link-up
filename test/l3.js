@@ -183,7 +183,7 @@ const s7 = (o = {}) => mk({
   /* FlexVPN Virtual-Access ip mtu */
   const fv = mk({
     LAP: { t: 'p', pc: { ip: '203.0.113.10', len: 24, gw: '203.0.113.1', vpn: { on: 1, host: '203.0.113.1', user: 'u', pass: 'p' } } },
-    R1: { t: 'r', cfg: 'aaa new-model\naaa authentication login VPN local\nusername u secret p\nip local pool VP 10.99.0.10 10.99.0.20\ncrypto ikev2 authorization policy VA\n pool VP\ncrypto ikev2 profile VP\n aaa authentication anyconnect-eap VPN\n aaa authorization group anyconnect-eap list default VA\n virtual-template 1\ncrypto ipsec profile VS\n set ikev2-profile VP\n' + I('Loopback0', '10.255.0.1 255.255.255.255') + 'interface Virtual-Template1\n ip unnumbered Loopback0\n ip mtu 1300\n tunnel mode ipsec ipv4\n tunnel protection ipsec profile VS\n' + I('Gi0/0', '203.0.113.1' + M24) + I('Gi0/1', '10.2.0.1' + M24) },
+    R1: { t: 'r', cfg: 'aaa new-model\naaa authentication login VPN local\nusername u secret p\nip local pool VP 10.99.0.10 10.99.0.20\ncrypto ikev2 authorization policy VA\n pool VP\ncrypto ikev2 profile VP\n aaa authentication anyconnect-eap VPN\n aaa authorization group anyconnect-eap list default VA\n virtual-template 1\ncrypto ipsec transform-set TS esp-aes 256 esp-sha-hmac\n mode tunnel\ncrypto ipsec profile VS\n set transform-set TS\n set ikev2-profile VP\n' + I('Loopback0', '10.255.0.1 255.255.255.255') + 'interface Virtual-Template1\n ip unnumbered Loopback0\n ip mtu 1300\n tunnel mode ipsec ipv4\n tunnel protection ipsec profile VS\n' + I('Gi0/0', '203.0.113.1' + M24) + I('Gi0/1', '10.2.0.1' + M24) },
     SRV: { t: 'v', pc: { ip: '10.2.0.10', len: 24, gw: '10.2.0.1' } }
   }, [['LAP', '', 'R1', 'Gi0/0'], ['R1', 'Gi0/1', 'SRV', '']], { svc: { SRV: [443] } });
   ok('#23 FlexVPN ip mtu 1300 режет ping -f и web', /fragmented but DF set/.test(fv.g('LAP', 'ping 10.2.0.10 -l 1450 -f')) && fv.net.web('LAP', '10.2.0.10', 443).st === 'big');
@@ -274,5 +274,89 @@ const s7 = (o = {}) => mk({
     R3: { t: 'r', cfg: I('Gi0/0', '10.0.23.2 255.255.255.252') + I('Loopback0', '10.3.3.3 255.255.255.255') + 'router ospf 1\n network 10.0.23.0 0.0.0.3 area 2\n network 10.3.3.3 0.0.0.0 area 2\n' }
   }, [['R1', 'Gi0/0', 'R2', 'Gi0/0'], ['R2', 'Gi0/1', 'R3', 'Gi0/0']]);
   ok('#7 ABR не учит Area 2 через Area 1', !/10\.3\.3\.3/.test(disc.g('R1', 'show ip route')));
+}
+{
+  /* #16: IPv6 ND ACL использует solicited-node multicast dst (RFC 4861) */
+  const mk6 = acl => mk({
+    R1: { t: 'r', cfg: 'ipv6 unicast-routing\ninterface Gi0/0\n ipv6 address 2001:db8::1/64\n' },
+    R2: { t: 'r', cfg: 'ipv6 unicast-routing\nipv6 access-list ND\n ' + acl + '\ninterface Gi0/0\n ipv6 address 2001:db8::2/64\n ipv6 traffic-filter ND in\n' }
+  }, [['R1', 'Gi0/0', 'R2', 'Gi0/0']]);
+  const good = mk6('permit icmp any ff02::1:ff00:0/104 nd-ns\n permit ipv6 any any');
+  const badU = mk6('permit icmp any host 2001:db8::2 nd-ns\n deny icmp any any nd-ns\n permit ipv6 any any');
+  ok('#16 IPv6 ND ACL: solicited-node multicast проходит', good.t('ping6', 'R1', '2001:db8::2'));
+  ok('#16 IPv6 ND ACL: только unicast nd-ns режет первичное разрешение', !badU.t('ping6', 'R1', '2001:db8::2'));
+}
+{
+  /* #8 & #10: раздельные OSPF/BGP RID и сходимость BGP независимо от порядка устройств */
+  const b1 = mk({
+    R1: { t: 'r', cfg: I('Loopback0', '10.1.1.1 255.255.255.255') + I('Gi0/0', '10.0.12.1 255.255.255.252') + 'router ospf 1\n router-id 9.9.9.9\nrouter bgp 65001\n neighbor 10.0.12.2 remote-as 65002\n network 10.1.1.1 mask 255.255.255.255\n' },
+    R2: { t: 'r', cfg: I('Loopback0', '10.2.2.2 255.255.255.255') + I('Gi0/0', '10.0.12.2 255.255.255.252') + 'router bgp 65002\n neighbor 10.0.12.1 remote-as 65001\n' }
+  }, [['R1', 'Gi0/0', 'R2', 'Gi0/0']]);
+  ok('#8 OSPF router-id не подменяет BGP RID', /identifier 10\.1\.1\.1/.test(b1.g('R1', 'show ip bgp summary')) && b1.net.rid('R1') === '9.9.9.9' && b1.net.brid('R1') === '10.1.1.1');
+  b1.g('R1', 'conf t; router bgp 65001; bgp router-id 7.7.7.7; end');
+  ok('#8 bgp router-id обновляет только BGP RID', /identifier 7\.7\.7\.7/.test(b1.g('R1', 'show ip bgp summary')) && /local router ID is 7\.7\.7\.7/.test(b1.g('R1', 'show ip bgp')) && /\(7\.7\.7\.7\)/.test(b1.g('R1', 'show ip bgp 10.1.1.1')) && b1.net.rid('R1') === '9.9.9.9');
+  /* цепочка из 8 AS (> 6 итераций) + перестановка порядка устройств */
+  const chain = rev => {
+    const N = 8, devs = {}, links = [], ids = [...Array(N)].map((_, i) => i + 1);
+    if (rev) ids.reverse();
+    for (const i of ids) {
+      let cfg = I('Loopback0', `10.${i}.${i}.${i} 255.255.255.255`);
+      if (i > 1) cfg += I('Gi0/0', `10.0.${i - 1}${i}.2 255.255.255.252`);
+      if (i < N) cfg += I('Gi0/1', `10.0.${i}${i + 1}.1 255.255.255.252`);
+      cfg += `router bgp ${65000 + i}\n`;
+      if (i === 1) cfg += ' network 10.1.1.1 mask 255.255.255.255\n';
+      if (i > 1) cfg += ` neighbor 10.0.${i - 1}${i}.1 remote-as ${65000 + i - 1}\n`;
+      if (i < N) cfg += ` neighbor 10.0.${i}${i + 1}.2 remote-as ${65000 + i + 1}\n`;
+      devs['R' + i] = { t: 'r', cfg };
+    }
+    for (let i = 1; i < N; i++) links.push(['R' + i, 'Gi0/1', 'R' + (i + 1), 'Gi0/0']);
+    return mk(devs, links);
+  };
+  const ch1 = chain(0), ch2 = chain(1), bgp8 = ch1.g('R8', 'show ip bgp');
+  ok('#10 цепочка из 8 AS сходится независимо от порядка', ch1.t('rt', 'R8', '10.1.1.1', 'B') && ch2.t('rt', 'R8', '10.1.1.1', 'B') && /65007 65006 65005 65004 65003 65002 65001 i/.test(bgp8) && bgp8 === ch2.g('R8', 'show ip bgp'), bgp8);
+}
+{
+  /* #30: FlexVPN проверяет transform-set, ikev2 policy/proposal и deny в split-ACL */
+  const baseV = (extra = '', split = ' permit 10.2.0.0 0.0.0.255\n', ts = ' set transform-set TS\n') => mk({
+    LAP: { t: 'p', pc: { ip: '203.0.113.10', len: 24, gw: '203.0.113.1', vpn: { on: 1, host: '203.0.113.1', user: 'u', pass: 'p' } } },
+    R1: { t: 'r', cfg: 'aaa new-model\naaa authentication login VPN local\nusername u secret p\nip local pool VP 10.99.0.10 10.99.0.20\nip access-list standard SPL\n' + split + 'crypto ikev2 authorization policy VA\n pool VP\n route set access-list SPL\ncrypto ikev2 profile VP\n aaa authentication anyconnect-eap VPN\n aaa authorization group anyconnect-eap list default VA\n virtual-template 1\ncrypto ipsec transform-set TS esp-aes 256 esp-sha-hmac\n mode tunnel\n' + extra + 'crypto ipsec profile VS\n' + ts + ' set ikev2-profile VP\n' + I('Loopback0', '10.255.0.1 255.255.255.255') + 'interface Virtual-Template1\n ip unnumbered Loopback0\n tunnel mode ipsec ipv4\n tunnel protection ipsec profile VS\n' + I('Gi0/0', '203.0.113.1' + M24) + I('Gi0/1', '10.2.0.1' + M24) + I('Gi0/2', '10.2.1.1' + M24) },
+    SRV: { t: 'v', pc: { ip: '10.2.0.10', len: 24, gw: '10.2.0.1' } },
+    NO: { t: 'v', pc: { ip: '10.2.1.10', len: 24, gw: '10.2.1.1' } }
+  }, [['LAP', '', 'R1', 'Gi0/0'], ['R1', 'Gi0/1', 'SRV', ''], ['R1', 'Gi0/2', 'NO', '']]);
+  ok('#30 FlexVPN без transform-set не поднимается', !baseV('', ' permit 10.2.0.0 0.0.0.255\n', '').t('vpn', 'LAP', 'SRV'));
+  ok('#30 FlexVPN с несуществующим transform-set не поднимается', !baseV('', ' permit 10.2.0.0 0.0.0.255\n', ' set transform-set NOPE\n').t('vpn', 'LAP', 'SRV'));
+  ok('#30 FlexVPN с пустой/битой ikev2 policy не поднимается', !baseV('crypto ikev2 policy P1\n proposal MISSING\n').t('vpn', 'LAP', 'SRV'));
+  const defV = baseV();
+  defV.g('R1', 'conf t; no crypto ikev2 proposal default; end');
+  ok('#30 no crypto ikev2 proposal default гасит FlexVPN', !defV.t('vpn', 'LAP', 'SRV'));
+  defV.g('R1', 'conf t; crypto ikev2 proposal default; end');
+  ok('#30 возврат crypto ikev2 proposal default поднимает FlexVPN', defV.t('vpn', 'LAP', 'SRV'));
+  defV.g('R1', 'conf t; no crypto ikev2 policy default; end');
+  ok('#30 no crypto ikev2 policy default гасит FlexVPN', !defV.t('vpn', 'LAP', 'SRV'));
+  const sp = baseV('', ' deny 10.2.1.0 0.0.0.255\n permit 10.2.0.0 0.0.255.255\n');
+  ok('#30 deny перед permit в split-ACL исключает подсеть из туннеля', sp.t('vpn', 'LAP', 'SRV') && sp.net.talk('LAP', '10.2.0.10').f.p.src === '10.99.0.10' && sp.net.talk('LAP', '10.2.1.10').f.p.src === '203.0.113.10');
+  require('../clients/logist.js');
+  const lg = CLIENTS.find(c => c.id === 'logist'), i16 = lg.tasks.findIndex(t => t.id === 'logist-16'), t16 = lg.tasks[i16];
+  const n16 = S.make(lg, i16); S.fault(n16, t16.apply); S.patch(n16, t16.fix);
+  const c16 = new S.Cli(n16, 'R1'); c16.priv = 1; c16.run('conf t'); c16.run('no crypto ipsec transform-set REMOTE'); c16.run('end');
+  ok('#30 logist-16 без transform-set REMOTE падает', !t16.tests.every(t => n16.test(t)));
+}
+{
+  /* #40 / #9: logist-10 (area md5), pharma-17 (priority 110), dc-8 (failover DSW2) */
+  require('../clients/logist.js');
+  const lg = CLIENTS.find(c => c.id === 'logist'), i10 = lg.tasks.findIndex(t => t.id === 'logist-10'), t10 = lg.tasks[i10];
+  const n10 = S.make(lg, i10); S.fault(n10, t10.apply);
+  S.patch(n10, { R3: 'interface Gi0/0\n no ip ospf authentication\n no ip ospf message-digest-key 1\n ip ospf message-digest-key 1 md5 TransPort26\ninterface Gi0/2\n ip ospf authentication null\nrouter ospf 1\n area 0 authentication message-digest' });
+  ok('#40 logist-10 принимает area 0 authentication message-digest', S.checks(lg, i10).every(t => n10.test(t)), S.checks(lg, i10).filter(t => !n10.test(t)).map(t => t.n).join('; '));
+  require('../clients/pharma.js');
+  const ph = CLIENTS.find(c => c.id === 'pharma'), i17 = ph.tasks.findIndex(t => t.id === 'pharma-17'), t17 = ph.tasks[i17];
+  const n17 = S.make(ph, i17); S.fault(n17, t17.apply); S.patch(n17, { ...t17.fix, HQ: t17.fix.HQ.replace(/ vrrp 1 priority 110\n/, '') });
+  ok('#40 pharma-17 без priority 110 падает (VRRP RFC 5798)', !t17.tests.every(t => n17.test(t)));
+  require('../clients/dc.js');
+  const dc = CLIENTS.find(c => c.id === 'dc'), i8 = dc.tasks.findIndex(t => t.id === 'dc-8'), t8 = dc.tasks[i8];
+  const n8 = S.make(dc, i8); S.fault(n8, t8.apply); S.patch(n8, t8.fix);
+  ok('#9 dc-8 с эталонным ремонтом проходит', t8.tests.every(t => n8.test(t)));
+  const n8b = S.make(dc, i8); S.fault(n8b, t8.apply); S.patch(n8b, { ...t8.fix, DSW2: t8.fix.DSW2.replace(/ standby 30 ip 203\.0\.113\.129\n/, '') });
+  ok('#9 dc-8 без standby 30 на DSW2 падает', !t8.tests.every(t => n8b.test(t)));
 }
 console.log(bad ? 'ошибок ' + bad : 'всё сошлось'); process.exit(bad ? 1 : 0);

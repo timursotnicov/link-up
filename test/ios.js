@@ -58,5 +58,14 @@ for (const c of ['show vtp status', 'show spanning-tree summary', 'show errdisab
   const runW3 = cmd => { const n = S.make(cc, cc.tasks.length - 1); S.fault(n, w.apply); const q = new Cli(n, 'GYM'); q.priv = 1; for (const l of cmd.split('; ')) q.run(l); return { n, st: n.poe('GYM')['GigabitEthernet0/1'].st, pass: w.tests.every(t => n.test(t)) }; };
   const c4 = runW3('conf t; int gi0/1; power inline consumption 4000; end'), c7 = runW3('conf t; int gi0/1; power inline consumption 7000; end'), fx = runW3('conf t; int range gi0/2 - 3; power inline auto; end');
   ok('#36 campus-w3 не засчитывается с consumption 4000/7000', c4.st === 'power-deny' && !c4.pass && c7.st === 'power-deny' && !c7.pass, JSON.stringify({ c4: c4.st, c7: c7.st }));
-  ok('#36 campus-w3 чинится через power inline auto', fx.st === 'on' && fx.pass, fx.st); }
+  ok('#36 campus-w3 чинится через power inline auto', fx.st === 'on' && fx.pass, fx.st);
+  const c8 = runW3('conf t; int range gi0/2 - 3; power inline static max 29000; int gi0/1; power inline consumption 8000; end');
+  ok('#36 campus-w3 с static max 29000 + consumption 8000 падает (poe.real)', c8.st === 'power-deny' && !c8.pass, c8.st); }
+/* #24: IOS traceroute использует UDP 33434+ и не дублирует hop при inbound ACL deny */
+{ const S = globalThis.NetSim, I = (n, ip, x = '') => `interface ${n}\n ip address ${ip}\n${x}`;
+  const mkT = acl => { const net = S.make({ net: { dev: { R1: { t: 'r', cfg: I('Gi0/0', '10.0.12.1 255.255.255.252') + 'ip route 0.0.0.0 0.0.0.0 10.0.12.2\n' }, R2: { t: 'r', cfg: I('Gi0/0', '10.0.12.2 255.255.255.252', acl ? ' ip access-group F in\n' : '') + I('Gi0/1', '10.0.23.1 255.255.255.252') + (acl || '') }, R3: { t: 'r', cfg: I('Gi0/0', '10.0.23.2 255.255.255.252') + 'ip route 0.0.0.0 0.0.0.0 10.0.23.1\n' } }, links: [['R1', 'Gi0/0', 'R2', 'Gi0/0'], ['R2', 'Gi0/1', 'R3', 'Gi0/0']] }, tasks: [] }, 0); return new Cli(net, 'R1').run('traceroute 10.0.23.2'); };
+  const u = mkT('ip access-list extended F\n deny udp any any range 33434 33534\n permit ip any any\n');
+  const m = mkT('ip access-list extended F\n deny icmp any any\n permit ip any any\n');
+  ok('#24 IOS traceroute режется UDP 33434-33534 без дублирования hop', /^  1 10\.0\.12\.2 !A/m.test(u) && !/^  2 /m.test(u), u);
+  ok('#24 IOS traceroute проходит при deny icmp на транзите', /^  1 10\.0\.12\.2 /m.test(m) && /^  2 10\.0\.23\.2 /m.test(m), m); }
 console.log(bad ? 'ошибок ' + bad : 'всё сошлось'); process.exit(bad ? 1 : 0);

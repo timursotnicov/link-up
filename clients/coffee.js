@@ -127,7 +127,7 @@ interface GigabitEthernet0/1
       ticket: 'Старая касса сгорела, привезли новую, настройки перенесли один в один. Включаю её в ту же розетку, а лампочка на коммутаторе загорелась и погасла. Кабель поменяла, не помогло.',
       apply: { SW1: 'interface Fa0/1\n switchport port-security\n switchport port-security mac-address sticky\n switchport port-security mac-address sticky 3c52.8211.a001', KASSA: { mac: '3c52.8277.b002' } },
       fix: { SW1: 'interface Fa0/1\n no switchport port-security mac-address sticky 3c52.8211.a001\n shutdown\n no shutdown' },
-      tests: [{ n: 'Порт кассы поднят', c: ['up', 'SW1', 'Fa0/1'] }, { n: 'Защита порта осталась включённой', c: ['has', 'SW1', 'interface FastEthernet0/1', '^switchport port-security$'] }],
+      tests: [{ n: 'Порт кассы поднят', c: ['up', 'SW1', 'Fa0/1'] }, { n: 'Защита порта осталась включённой', f: n => { const s = n.isec('SW1', 'FastEthernet0/1'); return !!n.L(s, /^switchport port-security$/) && +(n.L(s, /^switchport port-security maximum (\d+)/)?.[1] || 1) === 1; } }],
       hints: ['Порт погас сразу после подключения: коммутатор сам его выключил. Спроси у него почему.', 'show interfaces status и show port-security interface Fa0/1.', 'Удали старый sticky MAC с порта, затем shutdown и no shutdown. Саму защиту не снимай.'],
       why: 'Порт запомнил MAC старой кассы (sticky). Новое устройство нарушило правило, и порт ушёл в err-disabled. Из этого состояния он сам не выходит.',
       life: 'Встречается при любой замене техники там, где включён port security. Снять защиту совсем проще, но это дыра, за которую спросят.',

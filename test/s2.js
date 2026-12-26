@@ -175,4 +175,53 @@ part('wifi', () => {
   z.g('SW1', 'conf t; interface gi0/1; ip dhcp snooping trust; end'); ok('с доверенного порта записи нет', row(z, 'SW1') === '');
   z = mk(net0(1)); ok('local: клиент виден на коммутаторе точки', z.net.air.LAP1.local && z.net.ipOf('LAP1') && row(z, 'SW2') === '20 FastEthernet0/1', [z.net.air.LAP1, row(z, 'SW2'), z.net.ipOf('LAP1')]);
 });
+part('sec', () => {
+  /* #13, #14, #15, #3, #32, #33 */
+  for (const f of ['college', 'clinic']) require('../clients/' + f + '.js');
+  const col = CLIENTS.find(c => c.id === 'college'), cln = CLIENTS.find(c => c.id === 'clinic');
+  /* #13 college-12: DAI не принимает слишком широкий ARP ACL */
+  const i12 = col.tasks.findIndex(t => t.id === 'college-12'), t12 = col.tasks[i12];
+  const d12 = fix => { const n = S.make(col, i12); S.fault(n, t12.apply); S.patch(n, { SW1: fix }); return t12.tests.every(t => n.test(t)); };
+  ok('#13 college-12: точная пара IP+MAC проходит', d12(t12.fix.SW1));
+  ok('#13 college-12: ip source binding проходит', d12('ip source binding 0021.5a7c.1e40 vlan 20 10.60.20.15 interface FastEthernet0/12'));
+  ok('#13 college-12: any/any, только IP и только MAC падают', !d12('arp access-list P\n permit ip any mac any\nip arp inspection filter P vlan 20') && !d12('arp access-list P\n permit ip host 10.60.20.15 mac any\nip arp inspection filter P vlan 20') && !d12('arp access-list P\n permit ip any mac host 0021.5a7c.1e40\nip arp inspection filter P vlan 20'));
+  /* #14 & #15 college-7, college-w7, college-w11: deny без порта проверяет и TCP */
+  const i7 = col.tasks.findIndex(t => t.id === 'college-7'), t7 = col.tasks[i7];
+  const n7 = S.make(col, i7); S.fault(n7, t7.apply); S.patch(n7, t7.fix);
+  const c7 = new S.Cli(n7, 'R1'); c7.priv = 1; for (const l of ['conf t', 'no ip access-list extended STUDENTS-IN', 'ip access-list extended STUDENTS-IN', 'deny icmp any 10.60.20.0 0.0.0.255', 'permit ip any any', 'end']) c7.run(l);
+  ok('#14 college-7: запрет только ICMP не проходит', !t7.tests.every(t => n7.test(t)));
+  const w7 = col.wild.find(t => t.id === 'college-w7');
+  const nw7 = S.make(col, w7.at); S.fault(nw7, w7.apply); S.patch(nw7, w7.fix);
+  const cw7 = new S.Cli(nw7, 'R1'); cw7.priv = 1; for (const l of ['conf t', 'no ip access-list extended LAB-IN', 'ip access-list extended LAB-IN', 'deny icmp any 10.60.20.0 0.0.0.255', 'permit ip any any', 'end']) cw7.run(l);
+  ok('#14 college-w7 IPv4: запрет только ICMP не проходит', !w7.tests.every(t => nw7.test(t)));
+  const nw76 = S.make(col, w7.at); S.fault(nw76, w7.apply); S.patch(nw76, w7.fix);
+  const cw76 = new S.Cli(nw76, 'R1'); cw76.priv = 1; for (const l of ['conf t', 'no ipv6 access-list LAB6-IN', 'ipv6 access-list LAB6-IN', 'deny icmp any 2001:db8:50:20::/64', 'permit ipv6 any any', 'end']) cw76.run(l);
+  ok('#14 college-w7 IPv6: запрет только ICMP не проходит', !w7.tests.every(t => nw76.test(t)));
+  const w11 = col.wild.find(t => t.id === 'college-w11');
+  const nw11 = S.make(col, w11.at); S.fault(nw11, w11.apply); S.patch(nw11, { R1: 'ip access-list extended SHOP-IN\n 5 permit ip any host 10.60.50.5' });
+  const nw11i = S.make(col, w11.at); S.fault(nw11i, w11.apply); S.patch(nw11i, { R1: 'ip access-list extended SHOP-IN\n 5 deny icmp any host 10.60.50.5\n 6 permit ip any host 10.60.50.5' });
+  ok('#15 college-w11: открытый WLC:443 (включая ICMP-only deny) падает', !w11.tests.every(t => nw11.test(t)) && !w11.tests.every(t => nw11i.test(t)));
+  /* #3 clinic-19: удаление bootpc ломает unicast DHCP renew */
+  const i19 = cln.tasks.findIndex(t => t.id === 'clinic-19'), t19 = cln.tasks[i19];
+  const n19 = S.make(cln, i19); S.fault(n19, t19.apply); S.patch(n19, t19.fix);
+  ok('#3 clinic-19 с bootpc проходит', t19.tests.every(t => n19.test(t)));
+  const c19 = new S.Cli(n19, 'CORE'); c19.priv = 1; for (const l of ['conf t', 'ip access-list extended INET-IN', 'no permit udp any any eq bootpc', 'end']) c19.run(l);
+  ok('#3 clinic-19 без bootpc падает', !t19.tests.every(t => n19.test(t)));
+  /* #32 clinic-20 & snmpget v3: проверка алгоритмов auth/priv */
+  const i20 = cln.tasks.findIndex(t => t.id === 'clinic-20'), t20 = cln.tasks[i20];
+  const n20 = S.make(cln, i20); S.fault(n20, t20.apply); S.patch(n20, t20.fix);
+  ok('#32 clinic-20 с sha/aes проходит', t20.tests.every(t => n20.test(t)));
+  const n20b = S.make(cln, i20); S.fault(n20b, t20.apply);
+  const weak = Object.fromEntries(Object.entries(t20.fix).map(([k, v]) => [k, v.replace(/auth sha/g, 'auth md5').replace(/priv aes 128/g, 'priv des')]));
+  S.patch(n20b, weak);
+  ok('#32 clinic-20 с md5/des падает', !t20.tests.every(t => n20b.test(t)));
+  const sn = mk(snet({ sw: 'snmp-server group ADM v3 priv\nsnmp-server user mon ADM v3 auth sha AuthPass1 priv aes 128 PrivPass1' }));
+  ok('#32 snmpget v3 сверяет алгоритмы -a и -x', /SW1/.test(sn.g('RAD', 'snmpget -v3 -l authPriv -u mon -a SHA -A AuthPass1 -x AES -X PrivPass1 10.0.10.2 sysName.0')) && /SW1/.test(sn.g('RAD', 'snmpget -v3 -l authPriv -u mon -a SHA-1 -A AuthPass1 -x AES-128 -X PrivPass1 10.0.10.2 sysName.0')) && /Authentication failure/.test(sn.g('RAD', 'snmpget -v3 -l authPriv -u mon -a MD5 -A AuthPass1 -x AES -X PrivPass1 10.0.10.2 sysName.0')) && /Timeout/.test(sn.g('RAD', 'snmpget -v3 -l authPriv -u mon -a SHA -A AuthPass1 -x DES -X PrivPass1 10.0.10.2 sysName.0')));
+});
+part('svc', () => {
+  /* #33: ntp authenticate отклоняет ntp server без key */
+  const z = mk(vnet()); z.g('SW1', 'conf t; ntp authenticate; ntp server 198.51.100.10; end');
+  const st = z.net.ntp('SW1');
+  ok('#33 ntp authenticate без key -> why auth, stratum 16', st.st === 16 && st.all[0]?.why === 'auth', st);
+});
 process.on('exit', () => { console.log(bad ? `\nОШИБОК: ${bad}` : '\nвсё хорошо'); process.exitCode = bad ? 1 : 0; });

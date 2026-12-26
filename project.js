@@ -170,7 +170,7 @@ function solve(d, k, net) {
     add(R, 'ip route 0.0.0.0 0.0.0.0 203.0.113.5');
   }
   if (k === 3) {
-    add(R, `ip access-list extended GUEST-IN\n deny ip any 10.0.0.0 0.255.255.255\n deny ip any 172.16.0.0 0.15.255.255\n deny ip any 192.168.0.0 0.0.255.255\n permit ip any any\ninterface ${N4.GUEST.ifn}\n ip access-group GUEST-IN in\nip access-list extended CAM-IN\n permit udp any eq 68 any eq 67\n permit tcp any ${N4.OFFICE.net} ${N4.OFFICE.wc} established\ninterface ${N4.CAM.ifn}\n ip access-group CAM-IN in`);
+    add(R, `ip access-list extended GUEST-IN\n permit udp any eq 68 any eq 67\n deny ip any 10.0.0.0 0.255.255.255\n deny ip any 172.16.0.0 0.15.255.255\n deny ip any 192.168.0.0 0.0.255.255\n permit ip any any\ninterface ${N4.GUEST.ifn}\n ip access-group GUEST-IN in\nip access-list extended CAM-IN\n permit udp any eq 68 any eq 67\n permit tcp any ${N4.OFFICE.net} ${N4.OFFICE.wc} established\ninterface ${N4.CAM.ifn}\n ip access-group CAM-IN in`);
     add(R, `ip domain-name kettle.local\ncrypto key generate rsa modulus 2048\nusername admin privilege 15 secret Kettle-2nd\nip access-list standard ADMIN\n permit ${N4.OFFICE.net} ${N4.OFFICE.wc}\nline vty 0 4\n access-class ADMIN in\n login local\n transport input ssh`);
     for (const n of sws) for (const [p] of CAT[d.gear[n]].ports) if (!cabAt(d, n, p)) add(n, `interface ${p}\n shutdown`);
   }
