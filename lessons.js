@@ -51,6 +51,107 @@ interface Loopback8
       VET: { t: 'p', x: 50, y: 94, label: 'Кабинет врача', pc: { ip: '10.20.2.21', len: 24, gw: '10.20.2.1', dns: '8.8.8.8' } } },
     links: [['SRV', '', 'R1', 'Gi0/0'], ['R1', 'Gi0/1', 'ISP', 'Gi0/0'], ['ISP', 'Gi0/1', 'R2', 'Gi0/1'], ['R2', 'Gi0/0', 'VET', '']] } }];
 (G.EN ||= {}).vet = { 'name': 'Vet clinic', 'net|dev|ISP|label': 'Internet', 'net|dev|R1|label': 'Clinic', 'net|dev|R2|label': 'Branch', 'net|dev|SRV|label': 'X-ray server', 'net|dev|VET|label': 'Vet\'s office' };
+/* Независимые учебные сети. У каждого урока свой чистый снимок. */
+function lab(id, name, dev, links, extra = {}) {
+  G.LABS.push({ id, name: name[0], tasks: [{ id: id + '-0', apply: {}, fix: {}, tests: [] }], net: { dev, links, ...extra } });
+  G.EN[id] = { name: name[1] };
+  const labels = { SW1: ['Первый этаж', 'First floor'], SW2: ['Второй этаж', 'Second floor'], R1: ['Основной', 'Primary'], R2: ['Резервный', 'Backup'], WLC: ['Контроллер', 'Controller'], AP1: ['Точка', 'Access point'] };
+  if (id !== 'floor') labels.SW1 = ['Коммутатор', 'Switch'];
+  if (id === 'sites') { labels.R1 = ['Офис 1', 'Office 1']; labels.R2 = ['Офис 2', 'Office 2']; }
+  for (const d in dev) { const [ru, en] = labels[d] || [d, d]; dev[d].label = ru; G.EN[id]['net|dev|' + d + '|label'] = en; }
+}
+const station = (x, y, ip, gw) => ({ t: 'p', x, y, pc: { ip, len: 24, gw } });
+const edge = (x, y) => ({ t: 's', x, y, cfg: 'vlan 10\ninterface Gi0/1\n switchport mode trunk\ninterface Gi0/2\n switchport mode trunk\ninterface Fa0/1\n switchport mode access\n switchport access vlan 10' });
+lab('floor', ['Два этажа', 'Two floors'], {
+  SW1: edge(50, 32), SW2: edge(50, 68), PC1: station(50, 9, '10.1.1.10'), PC2: station(50, 91, '10.1.1.20')
+}, [['PC1', '', 'SW1', 'Fa0/1'], ['SW1', 'Gi0/1', 'SW2', 'Gi0/1'], ['SW1', 'Gi0/2', 'SW2', 'Gi0/2'], ['SW2', 'Fa0/1', 'PC2', '']]);
+const site = (i, y) => ({ t: 'r', x: 50, y, cfg: `interface Gi0/0
+ ip address 10.${i}.0.1 255.255.255.0
+interface Gi0/1
+ ip address 10.12.0.${i} 255.255.255.252` });
+lab('sites', ['Два офиса', 'Two offices'], {
+  R1: site(1, 35), R2: site(2, 65), PC1: station(50, 9, '10.1.0.10', '10.1.0.1'), PC2: station(50, 91, '10.2.0.10', '10.2.0.1')
+}, [['PC1', '', 'R1', 'Gi0/0'], ['R1', 'Gi0/1', 'R2', 'Gi0/1'], ['R2', 'Gi0/0', 'PC2', '']]);
+const gateway = (i, x) => ({ t: 'r', x, y: 24, cfg: `interface Gi0/0\n ip address 10.1.0.${i} 255.255.255.0` });
+lab('gateways', ['Два шлюза', 'Two gateways'], {
+  R1: gateway(1, 24), R2: gateway(2, 76), SW1: { t: 's', x: 50, y: 53, cfg: '' }, PC1: station(50, 84, '10.1.0.10', '10.1.0.254')
+}, [['R1', 'Gi0/0', 'SW1', 'Gi0/1'], ['R2', 'Gi0/0', 'SW1', 'Gi0/2'], ['PC1', '', 'SW1', 'Fa0/1']]);
+lab('radio', ['Учебный центр', 'Training center'], {
+  SW1: { t: 'm', x: 50, y: 36, cfg: `ip routing
+vlan 10
+vlan 20
+interface Gi0/1
+ switchport mode trunk
+interface Fa0/1
+ switchport mode access
+ switchport access vlan 10
+interface Vlan10
+ ip address 10.0.10.1 255.255.255.0
+interface Vlan20
+ ip address 10.0.20.1 255.255.255.0
+ip dhcp pool STAFF
+ network 10.0.20.0 255.255.255.0
+ default-router 10.0.20.1` },
+  WLC: { t: 'm', wlc: 1, model: 'C9800-L-C-K9', x: 50, y: 10, cfg: `vlan 10
+vlan 20
+interface Te0/1/0
+ switchport mode trunk
+interface Vlan10
+ ip address 10.0.10.5 255.255.255.0
+wireless management interface Vlan10
+wlan STAFF 1 STAFF
+ no security wpa akm dot1x
+ security wpa psk set-key ascii 0 Studio-2026
+ security wpa akm psk
+ no shutdown
+ap @AP1
+ policy-tag OFFICE` },
+  AP1: { t: 'n', ap: 1, lap: 1, model: 'C9120AXI-B', x: 50, y: 62, pc: { ip: '10.0.10.8', len: 24, gw: '10.0.10.1' } },
+  LAP1: { t: 'p', x: 50, y: 88, wifi: { band: 'both' }, pc: { dhcp: 1, ssid: 'STAFF', psk: 'Studio-2026', at: 'desk' } }
+}, [['SW1', 'Gi0/1', 'WLC', 'Te0/1/0'], ['AP1', '', 'SW1', 'Fa0/1']], { rf: { places: { desk: { n: 'Desk', AP1: -48 } } } });
+
+/* Короткие практикумы. Команды просмотра проверяем по выводу, настройку по состоянию сети. */
+const see = (dev, c, out, task, ok) => ({ dev, c, out, do: task, ok, cmd: 1, strict: 1 });
+const set = (dev, lines, test, task, ok, hide = 0) => ({ dev, c: 'configure terminal\n' + lines + '\nend', test, do: task, ok, hide });
+const linesOn = (d, h, ...lines) => n => lines.every(l => n.sec(d, h)?.l.includes(l));
+const verifyPC = (ip, d = 'PC1') => see(d, 'ping ' + ip, 'Reply from ' + ip.replaceAll('.', '\\.') + ': bytes', ['Проверь связь с ' + ip + '.', 'Test connectivity to ' + ip + '.'], ['Сверь адрес в ответе с целью. Сообщение от промежуточного роутера об ошибке тоже начинается с Reply from.', 'Match the reply address to the target. An error from a router along the way also starts with Reply from.']);
+function practice(id, lab, t, sub, intro, ready, steps, sum) {
+  const g = lab === 'radio' ? ['Wi-Fi', 'Wi-Fi'] : lab === 'floor' ? ['Коммутация', 'Switching'] : ['Маршрутизация', 'Routing'];
+  steps[0].do = ready.map((s, i) => s + ' ' + steps[0].do[i]);
+  return { id, lab, t, sub, g, min: 6, k: 0, apply: {}, steps, sum: [sum, sub],
+    read: [intro, sum, ['**Что уже готово**. ' + ready[0], '**Already in place**. ' + ready[1]]] };
+}
+const trunks = ['Между SW1 и SW2 два транка, ПК в VLAN 10.', 'Two trunks link SW1 and SW2. Both PCs are in VLAN 10.'];
+const tree = 'show spanning-tree vlan 10', bundle = 'show etherchannel summary', sec = 'show port-security interface Fa0/1';
+const priority = (d, p, role) => set(d, 'spanning-tree vlan 10 priority ' + p,
+  n => n.d[d].g.includes('spanning-tree vlan 10 priority ' + p) && n.test({ c: [role, d, 10] }),
+  ['Задай на ' + d + ' приоритет ' + p + ' для VLAN 10.', 'Set VLAN 10 priority to ' + p + ' on ' + d + '.'],
+  ['В выводе к приоритету прибавится 10, номер VLAN.', 'The displayed priority adds the VLAN ID (for example, 4096 + 10 = 4106).'], d === 'SW2');
+const channel = (d, mode) => set(d, 'interface range Gi0/1 - 2\nchannel-group 1 mode ' + mode,
+  n => [1, 2].every(i => n.isec(d, 'GigabitEthernet0/' + i)?.l.includes('channel-group 1 mode ' + mode)) && (d === 'SW1' || n.test({ c: ['po', d, 1, 2] })),
+  ['Объедини Gi0/1 и Gi0/2 на ' + d + ' в группу 1 в режиме ' + mode + '.', 'Bundle Gi0/1 and Gi0/2 on ' + d + ' in group 1 using ' + mode + ' mode.'],
+  mode === 'active' ? ['SW1 начинает обмен LACP. Второй конец ещё не готов.', 'SW1 initiates LACP. The far end is still unconfigured.'] : ['SW2 отвечает на запросы SW1. Два passive так и ждали бы друг друга.', 'SW2 responds to SW1. Two passive ends would both wait.'], d === 'SW2');
+const protect = d => set(d, 'interface Fa0/1\nswitchport port-security maximum 1\nswitchport port-security violation restrict\nswitchport port-security',
+  n => linesOn(d, 'interface FastEthernet0/1', 'switchport port-security', 'switchport port-security violation restrict')(n) &&
+    !n.isec(d, 'FastEthernet0/1').l.some(l => /^switchport port-security maximum (?!1$)/.test(l)),
+  ['Разреши один MAC на Fa0/1 коммутатора ' + d + '. Выбери restrict и включи защиту.', 'Allow one MAC on ' + d + ' Fa0/1. Select restrict and enable port security.'],
+  ['Первый адрес порт выучит сам. Если подключить телефон и ПК, одного места уже мало.', 'The port learns the first address dynamically. A phone and a PC would need more than one slot.'], d === 'SW2');
+const osp = i => set('R' + i, `router ospf ${i}\npassive-interface Gi0/0\nnetwork 10.12.0.0 0.0.0.3 area 0\nnetwork 10.${i}.0.0 0.0.0.255 area 0`,
+  n => { const a = n.oif('R' + i).filter(x => +x.pid === i); return a.some(x => x.f.n === 'GigabitEthernet0/0' && x.pas && +x.area === 0) && a.some(x => x.f.n === 'GigabitEthernet0/1' && !x.pas && +x.area === 0) && (i === 1 || n.test({ c: ['ospf', 'R1', 'R2'] })); },
+  [`На R${i} включи OSPF ${i}, area 0 для стыка /30 и LAN 10.${i}.0.0/24. Сделай Gi0/0 пассивным.`, `On R${i}, use OSPF ${i}, area 0 for the /30 link and LAN 10.${i}.0.0/24. Make Gi0/0 passive.`],
+  ['Wildcard для /30 равна 0.0.0.3. На пассивной LAN нет Hello, но её сеть объявляется.', 'A /30 uses wildcard 0.0.0.3. A passive LAN sends no Hellos but its prefix is advertised.'], i === 2);
+const dual = i => set('R' + i, `ipv6 unicast-routing\ninterface Gi0/1\nipv6 address 2001:db8:12::${i}/64\ninterface Gi0/0\nipv6 address 2001:db8:${i}::1/64`,
+  n => n.d['R' + i].g.includes('ipv6 unicast-routing') && [0, 1].every(j => n.gua(n.iface('R' + i, 'GigabitEthernet0/' + j)).some(a => a.ip === (j ? '2001:db8:12::' + i : '2001:db8:' + i + '::1') && a.len === 64)),
+  [`Включи маршрутизацию IPv6 на R${i}. Gi0/1 получит 2001:db8:12::${i}/64, Gi0/0 получит 2001:db8:${i}::1/64.`, `Enable IPv6 routing on R${i}. Give Gi0/1 2001:db8:12::${i}/64 and Gi0/0 2001:db8:${i}::1/64.`],
+  ['Стык у обоих один, а у каждой LAN свой /64.', 'The routers share a transit subnet. Each LAN has its own /64.'], i === 2);
+const route6 = i => { const j = 3 - i, p = `2001:db8:${j}::/64`, hop = '2001:db8:12::' + j;
+  return set('R' + i, 'ipv6 route ' + p + ' ' + hop, n => { const r = n.look6('R' + i, '2001:db8:' + j + '::1'); return r?.src === 'S' && r.len === 64 && r.nh === hop && r.ifn === 'GigabitEthernet0/1'; },
+    ['Добавь маршрут к ' + p + ' через ' + hop + '.', 'Route ' + p + ' via ' + hop + '.'],
+    i === 1 ? ['До LAN второго офиса путь есть. Для ответа нужен обратный маршрут.', 'The far LAN now has a forward path. Replies need a return route.'] : ['Теперь R2 знает путь к исходной сети.', 'R2 now has a route back to the source network.'], i === 2); };
+const standby = 'show standby brief';
+const failover = down => set('R1', 'interface Gi0/0\n' + (down ? 'shutdown' : 'no shutdown'), n => n.isec('R1', 'GigabitEthernet0/0').l.includes('shutdown') === down && n.test({ c: ['hsrp', down ? 'R2' : 'R1', 1] }),
+  down ? ['В этой лаборатории отключи Gi0/0 на R1.', 'In this lab, shut down Gi0/0 on R1.'] : ['Верни Gi0/0 на R1 в работу.', 'Bring R1 Gi0/0 back up.'],
+  down ? ['R2 принял виртуальный адрес. В игре ожидание таймера пропущено.', 'R2 took over the virtual address. The simulator skips the timer delay.'] : ['У R1 выше приоритет и включён preempt, поэтому он вернул роль Active.', 'R1 has higher priority and preemption enabled, so it reclaimed the active role.'], 1);
 G.LESSONS = [
   { id: 'start', min: 2, t: ['Как устроена игра', 'How the game works'], sub: ['Одна поломка от звонка до сохранения', 'One fault, from the call to the save'], k: 1, apply: { SW1: 'interface Fa0/2\n shutdown' },
     read: [
@@ -306,6 +407,93 @@ G.LESSONS = [
       { do: ['Верхняя ступень:', 'The top rung:'], dev: 'R1', c: 'show ip ospf neighbor', out: 'FULL', ok: ['OSPF поднялся сам, его никто не чинил. Поэтому и не стоило начинать с него.', 'OSPF came up by itself, nobody fixed it. That is why it was no place to start.'] },
       { do: ['И врач:', 'And the vet:'], dev: 'VET', c: 'ping 10.20.1.10', out: 'Reply from 10\\.20\\.1\\.10', ok: ['Снимки снова открываются.', 'The X-rays open again.'] } ],
     sum: [['Снизу вверх: внешний ping, фаза 1, фаза 2, ESP, OSPF', 'Bottom up: outside ping, phase 1, phase 2, ESP, OSPF'], ['`MM_NO_STATE`: policy. `MM_KEY_EXCH`: ключ. `send errors`: transform-set', '`MM_NO_STATE`: policy. `MM_KEY_EXCH`: key. `send errors`: transform-set'], ['`encaps` растёт, `decaps` ноль: ищи закрытый ESP', '`encaps` grows, `decaps` is zero: look for blocked ESP']] },
+  practice('stp', 'floor', ['STP и резервный путь', 'STP and the backup path'], ['Выбор корня для VLAN 10', 'Root selection for VLAN 10'],
+    ['Между этажами проложили второй кабель. Если оба пути будут пересылать широковещательные кадры по кругу, сеть перегрузится. STP оставляет запасной путь в резерве.', 'A second cable links the floors. Broadcasts could circulate and overwhelm the LAN. STP keeps a redundant path on standby.'], trunks, [
+      see('SW1', tree, 'Root ID', ['Найди Root ID.', 'Find the Root ID.'], ['Это идентификатор корня. Bridge ID ниже относится к местному коммутатору.', 'This identifies the root. The Bridge ID below identifies the local switch.']),
+      see('SW2', tree, 'Bridge ID', ['Сравни Root ID на втором этаже.', 'Compare the Root ID upstairs.'], ['Оба устройства должны видеть один корень в этом VLAN.', 'Both switches should agree on the root for this VLAN.']),
+      priority('SW1', 4096, 'stp'),
+      see('SW1', tree, 'Priority +4106', ['Проверь приоритет корня.', 'Check the root priority.'], ['4106 складывается из 4096 и 10. У корня нет Root Port.', '4106 is 4096 plus 10. The root has no root port.']),
+      priority('SW2', 8192, 'stp2'),
+      see('SW2', tree, 'Altn +BLK', ['Найди резервный порт.', 'Find the alternate port.'], ['Altn BLK оставляет линию подключённой, но блокирует обычные кадры VLAN 10.', 'Altn BLK keeps the link up while blocking ordinary VLAN 10 traffic.']),
+      see('SW2', 'show interfaces status', 'Gi0/2 +.*connected', ['Проверь физическое состояние Gi0/2.', 'Check the physical state of Gi0/2.'], ['connected совместим с BLK. Кабель исправен.', 'A blocked port can still be connected. The cable is working.']),
+      see('SW2', 'show interfaces trunk', 'forwarding state and not pruned[\\s\\S]*Gi0/1 +[^\\n]*\\b10\\b', ['Найди действующий транк.', 'Find the forwarding trunk.'], ['Сверь VLAN 10 со списком forwarding в конце вывода.', 'Look for VLAN 10 in the forwarding list at the bottom.']),
+      verifyPC('10.1.1.20')
+    ], ['Побеждает меньший Bridge ID. При равных приоритетах в одном VLAN решает MAC.', 'The lowest bridge ID wins. If priorities tie within a VLAN, the lower MAC wins.']),
+  practice('lacp', 'floor', ['EtherChannel с LACP', 'EtherChannel with LACP'], ['Две линии, один Port-channel', 'Two links, one port-channel'],
+    ['На этажах добавили рабочие места. Собери две одинаковые линии в один логический транк. В рабочей сети такую перестройку планируют в окно обслуживания, связь может прерваться.', 'More desks were added upstairs. Bundle two matching links into one logical trunk. Schedule a maintenance window in production because connectivity may drop.'], trunks, [
+      see('SW1', 'show interfaces trunk', 'Gi0/2', ['Проверь оба порта SW1.', 'Check both SW1 ports.'], ['Сравни native VLAN и разрешённые VLAN у двух портов.', 'Compare native and allowed VLANs across the two ports.']),
+      see('SW2', 'show interfaces trunk', 'Gi0/2', ['Проверь второй конец.', 'Check the other end.'], ['На каждом конце настройки участников должны быть совместимы.', 'Member settings must be compatible on each switch.']),
+      channel('SW1', 'active'),
+      see('SW1', bundle, 'Po1\\(SD\\)', ['Проверь группу до настройки SW2.', 'Inspect the group before configuring SW2.'], ['S означает Layer 2, D означает down. Одной стороны мало.', 'S means Layer 2 and D means down. One side is not enough.']),
+      channel('SW2', 'passive'),
+      see('SW2', bundle, 'Gi0/1\\(P\\) +Gi0/2\\(P\\)', ['Проверь обе буквы P.', 'Check both P flags.'], ['P рядом с портом означает, что он вошёл в канал.', 'P beside a member means it joined the bundle.']),
+      see('SW1', bundle, 'Po1\\(SU\\)', ['Убедись, что SW1 использует канал.', 'Confirm SW1 is using the bundle.'], ['U означает in use. Номера групп локальны для коммутатора.', 'U means in use. Group numbers are local to each switch.']),
+      see('SW2', tree, 'Po1 +.*FWD', ['Как STP видит канал?', 'How does STP see the bundle?'], ['В дереве один Po1 вместо двух Gi.', 'The tree lists one Po1 in place of two Gi ports.']),
+      verifyPC('10.1.1.20')
+    ], ['В LACP хотя бы один конец должен быть active. Проверяй и Po1(SU), и каждый порт с (P).', 'LACP needs at least one active end. Check Po1(SU) and the (P) flag on each member.']),
+  practice('portsec', 'floor', ['Защита порта', 'Port security'], ['Один MAC на рабочее место', 'One MAC per desk'],
+    ['У каждого стола один ПК. Если за портом появится второй адрес, нужно отбрасывать его кадры и сохранить связь первого ПК. Для этого подойдёт режим restrict.', 'Each desk has one PC. Drop traffic from a second address while keeping the original PC online. Use restrict mode.'], ['Оба ПК на Fa0/1 в VLAN 10, транки готовы.', 'Both PCs use Fa0/1 in VLAN 10. The trunks are ready.'], [
+      see('SW1', 'show interfaces Fa0/1 switchport', 'Access Mode VLAN: 10 ', ['Проверь VLAN порта.', 'Check the port VLAN.'], ['Это порт рабочего места. На транке было бы много MAC.', 'This is a desk port. A trunk would carry many MAC addresses.']),
+      see('SW1', sec, 'Disabled', ['Включена ли защита?', 'Is protection enabled?'], ['Пока Disabled. Значение Maximum само по себе ничего не ограничивает.', 'Disabled. The maximum alone enforces nothing.']),
+      protect('SW1'),
+      see('SW1', sec, 'Secure-up', ['Проверь статус порта.', 'Check the port status.'], ['Secure-up означает, что защита включена и порт работает.', 'Secure-up means the port is protected and operational.']),
+      see('SW2', 'show interfaces Fa0/1 switchport', 'Access Mode VLAN: 10 ', ['Проверь порт второго стола.', 'Check the second desk port.'], ['Убедись, что выбран Fa0/1 на SW2.', 'Make sure this is Fa0/1 on SW2.']),
+      protect('SW2'), verifyPC('10.1.1.20'),
+      see('SW2', sec, 'Total MAC Addresses +: 1', ['Сколько адресов выучил SW2?', 'How many addresses did SW2 learn?'], ['Total равен 1. Лимит занят легальным ПК.', 'Total is 1. The authorized PC occupies the slot.']),
+      see('SW1', sec, 'Security Violation Count +: 0', ['Проверь счётчик нарушений.', 'Check the violation counter.'], ['Ноль ожидаем, поскольку ПК не менялись.', 'Zero is expected because neither PC changed.'])
+    ], ['Restrict считает нарушения и сохраняет порт в работе. В режиме shutdown нарушение отключает порт.', 'Restrict counts violations and keeps the port up. Shutdown mode disables it on a violation.']),
+  practice('ospf', 'sites', ['OSPF в одной зоне', 'Single-area OSPF'], ['Обмен маршрутами двух офисов', 'Exchanging office routes'],
+    ['У каждого офиса есть LAN и линия до соседа. Для обмена маршрутами включи OSPF на стыке и объяви обе локальные сети.', 'Each office has a LAN and a link to its peer. Enable OSPF on the link and advertise both LANs.'], ['IPv4 и шлюзы ПК готовы. Стык Gi0/1 в сети 10.12.0.0/30.', 'IPv4 and PC gateways are set. Gi0/1 uses 10.12.0.0/30.'], [
+      see('R1', 'show ip route', '10\\.12\\.0\\.0/30', ['Найди сеть стыка.', 'Find the transit network.'], ['C означает подключённую сеть. Сети второго офиса пока нет.', 'C marks a connected network. The remote LAN is missing.']),
+      see('R2', 'show ip interface brief', '10\\.2\\.0\\.1', ['Найди интерфейс LAN.', 'Find the LAN interface.'], ['На Gi0/0 сеть рабочих мест. Сосед OSPF нужен на Gi0/1.', 'Gi0/0 serves the desks. The OSPF neighbor belongs on Gi0/1.']),
+      osp(1),
+      see('R1', 'show ip ospf neighbor', '^$', ['Проверь список соседей до настройки R2.', 'Check the neighbor list before configuring R2.'], ['Список пуст. На втором конце ещё никто не отправляет Hello.', 'The list is empty. The other end is not sending Hellos yet.']),
+      osp(2),
+      see('R1', 'show ip ospf neighbor', 'FULL/', ['Проверь соседство.', 'Check adjacency.'], ['FULL означает, что соседи синхронизировали базы состояния каналов.', 'FULL means the neighbors synchronized their link-state databases.']),
+      see('R1', 'show ip route ospf', 'O +10\\.2\\.0\\.0/24', ['Найди удалённую LAN.', 'Find the remote LAN.'], ['Буква O указывает на маршрут внутри зоны OSPF.', 'O identifies an intra-area OSPF route.']),
+      see('R2', 'show ip route ospf', 'O +10\\.1\\.0\\.0/24', ['Проверь обратный маршрут.', 'Check the return path.'], ['Для ответа нужен маршрут в первую LAN.', 'Replies need a route to the first LAN.']),
+      verifyPC('10.2.0.10'), verifyPC('10.1.0.10', 'PC2')
+    ], ['Номер процесса локален. Зона на общем канале должна совпадать. Проверяй соседство, маршрут и связь между ПК.', 'The process ID is local. The area must match on the shared link. Verify adjacency, routes and PC connectivity.']),
+  practice('hsrp', 'gateways', ['Резерв шлюза с HSRP', 'Gateway redundancy with HSRP'], ['Отказ и возврат основного роутера', 'Failover and recovery'],
+    ['У ПК один адрес шлюза. Два роутера делят виртуальный адрес группы HSRP. Проверь, что при отказе R1 ПК продолжает получать ответы от шлюза.', 'The PC has one gateway address. Two routers share an HSRP virtual address. Verify that the gateway still answers when R1 fails.'], ['У R1 и R2 адреса .1 и .2 в 10.1.0.0/24. Шлюз ПК .254.', 'R1 and R2 use .1 and .2 in 10.1.0.0/24. The PC gateway is .254.'], [
+      see('PC1', 'ipconfig', '10\\.1\\.0\\.254', ['Проверь шлюз.', 'Check the gateway.'], ['Виртуальный адрес отличается от физических адресов роутеров.', 'The virtual address differs from each router interface address.']),
+      set('R1', 'interface Gi0/0\nstandby 1 ip 10.1.0.254\nstandby 1 priority 110\nstandby 1 preempt',
+        n => linesOn('R1', 'interface GigabitEthernet0/0', 'standby 1 ip 10.1.0.254', 'standby 1 priority 110', 'standby 1 preempt')(n) && n.test({ c: ['hsrp', 'R1', 1] }),
+        ['На Gi0/0 создай группу 1 с адресом .254, приоритетом 110 и preempt.', 'Configure group 1 on Gi0/0 with .254, priority 110 and preemption.'], ['Preempt позволит R1 вернуть роль после восстановления.', 'Preemption lets R1 reclaim its role after recovery.']),
+      set('R2', 'interface Gi0/0\nstandby 1 ip 10.1.0.254', n => linesOn('R2', 'interface GigabitEthernet0/0', 'standby 1 ip 10.1.0.254')(n) && n.test({ c: ['stb', 'R2', [1]] }),
+        ['На R2 повтори группу и адрес на Gi0/0. Оставь приоритет 100.', 'Use the same group and address on R2 Gi0/0. Keep the default priority of 100.'], ['Меньший приоритет подходит для резервного узла.', 'The lower priority suits the backup router.'], 1),
+      see('R2', standby, '100 +Standby', ['Проверь роль R2.', 'Check the role of R2.'], ['Standby готов заменить Active.', 'The standby router is ready to take over.']),
+      failover(true),
+      see('R2', standby, 'Active +local', ['Кто теперь Active?', 'Which router is active now?'], ['Local в столбце Active указывает на сам R2.', 'Local in the Active column means R2 itself.']),
+      verifyPC('10.1.0.254'), failover(false),
+      see('R1', standby, '110 P Active', ['Убедись, что роль вернулась.', 'Verify the role moved back.'], ['Буква P подтверждает preempt. ПК не пришлось менять шлюз.', 'P confirms preemption. The PC kept its gateway address.'])
+    ], ['Проверяй состояние группы с обоих концов. Ответ виртуального адреса подтверждает доступность шлюза, но не внешней сети.', 'Check the group on both routers. A reply from the virtual IP verifies the gateway only, not upstream connectivity.']),
+  practice('ipv6', 'sites', ['Маршруты IPv6', 'IPv6 routes'], ['Два префикса LAN и общий стык', 'Two LAN prefixes and a transit link'],
+    ['Добавь IPv6 к рабочей сети IPv4. Сначала проверь стык, потом связь между адресами LAN обоих роутеров. Укажи источник ping, чтобы проверить обратный маршрут.', 'Add IPv6 to a working IPv4 link. Test the link first, then the two routers\' LAN addresses. Specify the ping source to exercise the return route.'], ['IPv4 уже настроен. Gi0/1 соединяет роутеры, Gi0/0 ведёт в LAN.', 'IPv4 is configured. Gi0/1 links the routers and Gi0/0 faces the LAN.'], [
+      see('R1', 'show ip interface brief', 'GigabitEthernet0/1 +10\\.12', ['Проверь стык.', 'Check the link.'], ['Существующие адреса IPv4 сохранятся.', 'Existing IPv4 addresses will stay in place.']),
+      dual(1),
+      see('R1', 'show ipv6 interface brief', 'FE80:', ['Найди link-local адрес.', 'Find the link-local address.'], ['FE80 относится к локальному каналу. Рядом виден адрес из учебного префикса 2001:db8::/32.', 'FE80 is link-local. The other address uses the documentation prefix 2001:db8::/32.']),
+      dual(2),
+      see('R2', 'ping ipv6 2001:db8:12::1', '!!!!!', ['Проверь соседний интерфейс.', 'Ping the peer interface.'], ['Для сети стыка уже есть подключённый маршрут.', 'The transit prefix already has a connected route.']),
+      see('R2', 'show ipv6 neighbors', '2001:DB8:12::1', ['Найди соседа в кеше ND.', 'Find the peer in the ND cache.'], ['Neighbor Discovery сопоставляет IPv6 и MAC на линии.', 'Neighbor Discovery maps an IPv6 address to a MAC on this link.']),
+      route6(1), route6(2),
+      see('R1', 'ping ipv6 2001:db8:2::1 source 2001:db8:1::1', '!!!!!', ['Проверь обе LAN с явным адресом источника.', 'Test the two LAN interfaces with an explicit source.'], ['R2 вернул ответ в первую LAN. Ping со стыка не проверил бы этот маршрут.', 'R2 returned the reply to the first LAN. A ping sourced from the transit link would miss that route.'])
+    ], ['Каждая LAN получает свой /64. В статическом маршруте укажи удалённый префикс и соседа на стыке.', 'Give each LAN its own /64. A static route specifies the remote prefix and the peer on the transit link.']),
+  practice('wlan', 'radio', ['Wi-Fi на Catalyst 9800', 'Wi-Fi on Catalyst 9800'], ['От SSID до клиентской VLAN', 'From SSID to client VLAN'],
+    ['Точка зарегистрирована, но ноутбук не видит STAFF. Проверь по порядку точку, WLAN и назначение политики. Создай профиль для клиентской сети и свяжи его с WLAN.', 'The AP is registered but the laptop cannot see STAFF. Inspect the AP, WLAN and policy assignment. Create the client policy profile and map it to the WLAN.'], ['AP1 получила тег OFFICE. WLAN STAFF, пароль ноутбука и DHCP в VLAN 20 готовы.', 'AP1 has the OFFICE tag. WLAN STAFF, the laptop password and DHCP in VLAN 20 are ready.'], [
+      see('WLC', 'show ap summary', 'AP1 .*Registered', ['Проверь AP1.', 'Check AP1.'], ['Registered подтверждает подключение к контроллеру.', 'Registered confirms that the AP joined the controller.']),
+      see('WLC', 'show wlan summary', 'STAFF +STAFF +UP', ['Проверь профиль WLAN.', 'Check the WLAN profile.'], ['UP означает, что профиль включён. Проверь, где он назначен.', 'UP means the profile is enabled. Check where it is assigned.']),
+      see('WLC', 'show ap tag summary', 'AP1 .*OFFICE', ['Найди Policy Tag точки.', 'Find the AP policy tag.'], ['Нужна привязка в OFFICE.', 'The mapping belongs in OFFICE.']),
+      set('WLC', 'wireless profile policy STAFF-PP\nvlan 20\nno shutdown', n => { const p = n.wcfg('WLC').P['STAFF-PP']; return p?.on && +p.vlan === 20; },
+        ['Создай и включи Policy Profile STAFF-PP для VLAN 20.', 'Create and enable policy profile STAFF-PP for VLAN 20.'], ['Профиль определяет клиентскую VLAN. У точки отдельная сеть управления.', 'The profile selects the client VLAN. The AP has a separate management network.']),
+      see('WLC', 'show wireless profile policy detailed STAFF-PP', 'VLAN +: 20', ['Сверь VLAN.', 'Verify the VLAN.'], ['Трафик клиентов должен попадать в сеть с пулом DHCP.', 'Client traffic must reach the network with the DHCP pool.']),
+      set('WLC', 'wireless tag policy OFFICE\nwlan STAFF policy STAFF-PP', n => linesOn('WLC', 'wireless tag policy OFFICE', 'wlan STAFF policy STAFF-PP')(n) && n.test({ c: ['wvlan', 'LAP1', 20] }),
+        ['Свяжи WLAN STAFF с STAFF-PP в теге OFFICE.', 'Map WLAN STAFF to STAFF-PP in tag OFFICE.'], ['Точка получила привязку. Ноутбук может подключиться.', 'The AP received the mapping. The laptop can now associate.']),
+      see('WLC', 'show wireless tag policy detailed OFFICE', 'STAFF +STAFF-PP', ['Проверь пару профилей.', 'Verify the profile pair.'], ['Слева WLAN, справа её политика.', 'The WLAN is on the left and its policy is on the right.']),
+      see('WLC', 'show wireless client summary', 'AP1 +WLAN 1 +Run', ['Проверь клиента.', 'Check the client.'], ['Клиент на AP1 дошёл до состояния Run.', 'The client on AP1 reached the Run state.']),
+      see('LAP1', 'ipconfig', '10\\.0\\.20\\.', ['Проверь адрес ноутбука.', 'Check the laptop address.'], ['Адрес из 10.0.20.0/24 подтверждает выбор клиентской сети.', 'An address in 10.0.20.0/24 confirms the client network.']),
+      verifyPC('10.0.20.1', 'LAP1')
+    ], ['Policy Tag связывает WLAN с Policy Profile. Проверяй назначение тега на конкретной точке.', 'A policy tag maps a WLAN to a policy profile. Verify the tag assigned to the specific AP.']),
 ];
 
 /* По тикетам: les урок к теме, plan до ремонта (без ответа), lost лишний шаг после потери настроек, how/why/not/real разбор после */

@@ -1,6 +1,14 @@
 /* Уроки: починка заранее, мешающие правки, чужая команда, возврат к тикету, маленький экран */
 import { phone, bad, shot, stop, paste, ready } from './lib.mjs';
 const p = await phone(390, 700), run = async id => { await p.evaluate(id => GAME.open('lesson', id), id); await p.waitForFunction(id => GAME.T?.L?.id === id && GAME.T.i === 0 && !GAME.T.closed && document.querySelector('#les .lh'), id); }, ok = () => p.evaluate(() => GAME.T.ok), show = () => p.click('[data-act=lshow]'), next = () => p.click('[data-act=lnext]'), to = async n => { for (let i = 1; i < n; i++) { await show(); if (!await ok()) bad('не дошёл', i); await next(); } }, want = async (v, m) => { if (!!await ok() !== v) bad(m); };
+await run('ospf'); await to(3);
+await paste(p, 'conf t\nrouter ospf 2\nnetwork 10.12.0.0 0.0.0.3 area 0\nrouter ospf 1\npassive-interface Gi0/0\nnetwork 10.1.0.0 0.0.0.255 area 0\nend\n');
+await want(false, 'OSPF в разных процессах');
+await run('ipv6'); await to(7); await paste(p, 'conf t\nipv6 route 2001:db8:2::/64 Gi0/1 2001:db8:12::2\nend\n'); await want(true, 'IPv6 маршрут с интерфейсом и next hop');
+await run('hsrp'); await to(5); await paste(p, 'conf t\nint gi0/0\nno standby 1 ip\nend\n'); await want(false, 'удаление группы вместо shutdown');
+await run('ospf'); await to(9); await paste(p, 'ping 10.2.0.11\n'); await want(false, 'ping не той цели');
+await p.evaluate(() => { GAME.T.net.d.PC1.pc.gw = '10.1.0.99'; GAME.T.net.touch(); });
+await paste(p, 'ping 10.2.0.10\n'); await want(false, 'нет ответа на ping'); await show(); await want(true, 'восстановление сети OSPF');
 await run('nat'); await paste(p, 'xx\n'); await p.click('.devs [data-act="dev:R1"]'); await paste(p, 'conf t\nip access-list standard NAT\npermit 192.168.20.0 0.0.0.255\nend\n'); await want(false, 'чужое устройство'); await p.click('.devs [data-act="dev:OFFICE"]'); await paste(p, 'ping 8.8.8.8\n'); await want(true, 'починка заранее');
 await run('start'); await to(3); await paste(p, 'wr\nconf t\nint fa0/2\nno shut\nend\n'); await paste(p, 'sh int st\n'); await want(true, 'start 3 заранее'); await next(); await want(true, 'start 4 сразу'); await next(); await want(false, 'старое сохранение'); await paste(p, 'wr\n'); await want(true, 'сохранение'); await next(); await p.click('#les [data-act=check]'); await want(true, 'проверка');
 await run('dhcp'); await to(3); await paste(p, 'conf t\nip dhcp pool OFICE\nnetwork 192.168.20.0 255.255.255.0\nend\n'); await show(); await want(true, 'dhcp: лишний пул'); await next(); await show(); await want(true, 'dhcp 4'); 

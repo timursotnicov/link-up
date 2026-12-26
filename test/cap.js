@@ -12,9 +12,25 @@ function lab(dev = {}, links = [], cfg = {}, svc = {}) {
 }
 const is = (L, re) => L.filter(f => re.test(f.info)), fl = L => L.filter(f => f.tcp).map(f => f.tcp.fl).join(' ');
 let t = lab(), L, M, o;
-for (const opt of ['-n 2', '/n 12', '-n 1', '-n 21']) {
-  const frames = lab().cap('A','A','ping ' + opt + ' 10.0.0.11'), k = +opt.split(' ')[1];
-  ok('ping ' + opt, k > 20 ? !frames.length && /Bad value/.test(frames.o) : frames.filter(f => f.icmp?.type === 8).length === k && frames.o.includes('Sent = ' + k), frames.o);
+{
+  const x = lab();
+  x.net.dns = {}; // R2 отвечает из ip host, без предустановленной зоны на Loopback0.
+  x.go('R1', 'ping 192.0.2.2; ping 172.16.0.10');
+  x.go('R2', 'conf t; ip dns server; ip host web.corp.test 172.16.0.10; end');
+  x.go('R1', 'conf t; ip name-server 192.0.2.2; ip domain-name corp.test; end');
+  const remote = x.cap('R1|Gi0/1', 'R1', 'ping web');
+  ok('IOS запрашивает полное имя у соседнего DNS', /Translating/.test(remote.o) && /!!!!!/.test(remote.o) && remote.some(f => f.dns?.q === 'web.corp.test' && !f.dns.qr), remote);
+  x.go('R1', 'conf t; ip host web 192.0.2.2; end');
+  const local = x.cap('R1|Gi0/1', 'R1', 'ping web');
+  ok('локальный ip host имеет приоритет', !local.some(f => f.dns) && local.o.includes('192.0.2.2') && /!!!!!/.test(local.o), local);
+}
+for (const [opt, want] of [['-n 2', 2], ['/n 12', 12], ['-n 1', 1], ['-n 25', 20], ['-n 4294967295', 20]]) {
+  const frames = lab().cap('A', 'A', 'ping ' + opt + ' 10.0.0.11');
+  ok('ping ' + opt, frames.filter(f => f.icmp?.type === 8).length === want && frames.o.includes('Sent = ' + want), frames.o);
+}
+for (const opt of ['-n 0', '-n 4294967296', '-n abc', '-n 0x5', '-n 1e2', '-n 2.0']) {
+  const frames = lab().cap('A', 'A', 'ping ' + opt + ' 10.0.0.11');
+  ok('ping ' + opt, !frames.length && frames.o === 'Bad value for option -n, valid range is from 1 to 4294967295.', frames.o);
 }
 { const x = lab({ A: PC(10, { dom: 'test' }) }), frames = x.cap('A','A','ping shop');
   ok('DNS suffix', frames.some(f => f.dns?.q === 'shop.test') && frames.some(f => f.icmp?.type === 0), frames); }

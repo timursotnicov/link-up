@@ -711,13 +711,21 @@ class Net {
   /* роутер: свои ip host, потом серверы из ip name-server */
   hosts(n) { const Z = {}; for (const l of this.d[n].g) { const m = /^(ip|ipv6) host (\S+) (.+)$/.exec(l); if (m) Z[m[2].toLowerCase()] = [...(Z[m[2].toLowerCase()] || []), ...m[3].split(' ')]; } return Z; }
   nsL(n) { return this.d[n].g.filter(l => /^ip name-server /.test(l)).flatMap(l => l.split(' ').slice(2)).map(x => is6(x) ? can6(x) : x); }
-  ios(n, name, d = 0) { const h = this.dnsRec(this.hosts(n), name); if (h) return { ...h, perm: 1 }; if (this.d[n].g.includes('no ip domain lookup')) return undefined; for (const s of this.nsL(n)) { const r = this.ask(n, s, name, d); if (r !== undefined) return r && { ...r, srv: s }; } return undefined; }
+  iosName(n, name) {
+    if (name.endsWith('.')) return name.slice(0, -1).toLowerCase();
+    const dom = !name.includes('.') && this.gl(n, /^ip domain-name (\S+)/)?.[1];
+    return dom ? name + '.' + dom.toLowerCase() : name;
+  }
+  ios(n, name, d = 0) {
+    const abs = name.endsWith('.'), bare = abs ? name.slice(0, -1) : name;
+    const hosts = this.hosts(n), q = d || abs ? bare : this.iosName(n, bare);
+    const h = this.dnsRec(hosts, bare) || (q !== bare && this.dnsRec(hosts, q)); if (h) return { ...h, perm: 1 }; if (this.d[n].g.includes('no ip domain lookup')) return undefined; for (const s of this.nsL(n)) { const r = this.ask(n, s, q, d); if (r !== undefined) return r && { ...r, srv: s }; } return undefined; }
   dnsOf(n) { const c = this.pcc(n); return [...(this.vpn?.[n]?.dns || '').split(' '), ...(this.v6 ? (this.pcc6(n).dns || '').split(/[ ,]+/) : []), ...(c.dns || '').split(' ')].filter(Boolean); }
   /* порядок адресов как в RFC 6724: глобальный IPv6, потом IPv4, потом ULA; без своего глобального адреса AAAA не нужна */
   sort6(n, r) { const f = this.l3[n][0], has = this.d[n].pc ? this.gua(f).length : this.routes6(n) || (this.rib6[n] || []).length; const g = r.aaaa.filter(x => !ula(x)), u = r.aaaa.filter(ula); return has ? [...g, ...r.a, ...u] : r.a; }
   resolve(n, name) {
-    if (isIp(name)) return { ip: name, ips: [name] }; const nm = name.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, ''); if (isIp6(nm)) return { ip: can6(nm), ips: [can6(nm)] };
-    if (!this.d[n].pc) { const r = this.ios(n, nm); if (r === undefined) return { why: 'dns', srv: this.nsL(n)[0] }; const L = r ? this.sort6(n, r) : []; return L.length ? { ip: L[0], ips: L, srv: r.srv, rec: r } : { why: 'nx', srv: r?.srv }; }
+    if (isIp(name)) return { ip: name, ips: [name] }; const rawNm = name.toLowerCase().replace(/^\[|\]$/g, ''), nm = rawNm.replace(/\.$/, ''); if (isIp6(nm)) return { ip: can6(nm), ips: [can6(nm)] };
+    if (!this.d[n].pc) { const r = this.ios(n, rawNm); if (r === undefined) return { why: 'dns', srv: this.nsL(n)[0] }; const L = r ? this.sort6(n, r) : []; return L.length ? { ip: L[0], ips: L, srv: r.srv, rec: r } : { why: 'nx', srv: r?.srv, rec: r }; }
     const cc = this.d[n].pc.cache?.[nm]; if (cc) { const L = [cc].flat().map(x => is6(x) ? can6(x) : x); return { ip: L[0], ips: L, cached: 1 }; }
     const S = this.dnsOf(n); if (!S.length) return { why: 'nodns' }; const dom = this.pcc(n).dom || this.v6 && this.pcc6(n).dom;
     for (const s of S) { let r = this.ask(n, s, nm); if (r === null && !nm.includes('.') && dom) r = this.ask(n, s, nm + '.' + dom); if (r === undefined) continue; const L = r ? this.sort6(n, r) : []; return L.length ? { ip: L[0], ips: L, srv: s, rec: r } : { why: 'nx', srv: s, rec: r }; }

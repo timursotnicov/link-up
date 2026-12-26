@@ -6,7 +6,7 @@ const S = [
   ['Основы', 'Fundamentals', [
     ['ip', 'Адреса и подсети', 'Addresses and subnets', /Адресац|Подсет|IPv4|Частные|Пересечение/], ['ipv6', 'IPv6', 'IPv6', /IPv6|DHCPv6|OSPFv3/], ['cable', 'Кабели, оптика, PoE', 'Copper, fiber, PoE', /Кабел|Оптик|PoE/], ['port', 'Состояние порта, duplex', 'Port status, duplex', /^Порты$|Duplex/],
     ['eth', 'Кадры, MAC и ARP', 'Frames, MAC, ARP', /Ethernet|ARP/], ['tcp', 'TCP, UDP и уровни OSI', 'TCP, UDP, OSI layers', /TCP|UDP|OSI/], ['icmp', 'Ping, TTL и MTU', 'Ping, TTL, MTU', /ICMP|TTL|MTU/], ['ios', 'Консоль и настройка IOS', 'IOS console and setup', /Консоль|Режимы IOS|Базовая|Конфигурац|Сохранен/],
-    ['arch', 'Роли устройств и схемы сетей', 'Device roles and designs', /Архитектур|LAN и WAN|Роли устр|Проектир|L3-коммут/], ['virt', 'Виртуализация и облака', 'Virtualization and cloud', /Виртуал|Облак|VRF/]]],
+    ['arch', 'Роли устройств, схемы и соседи', 'Device roles, designs and neighbors', /CDP|LLDP|Архитектур|LAN и WAN|Роли устр|Проектир|L3-коммут/], ['virt', 'Виртуализация и облака', 'Virtualization and cloud', /Виртуал|Облак|VRF/]]],
   ['Коммутация', 'Switching', [
     ['vlan', 'VLAN', 'VLANs', /VLAN|Новый этаж|L3-коммут/], ['trunk', 'Транки', 'Trunks', /[Тт]ранк|Native/], ['stp', 'STP', 'STP', /STP/], ['ec', 'EtherChannel', 'EtherChannel', /EtherChannel/]]],
   ['Wi-Fi', 'Wi-Fi', [
@@ -19,7 +19,7 @@ const S = [
     ['acl', 'ACL', 'ACLs', /ACL|Фильтр/], ['l2sec', 'Port security, snooping, DAI', 'Port security, snooping, DAI', /Port security|snooping|DAI/], ['aaa', 'AAA и 802.1X', 'AAA and 802.1X', /AAA|TACACS|RADIUS|802\.1X/], ['ssh', 'SSH и управление', 'SSH and management', /SSH|Управлен/], ['pw', 'Пароли и MFA', 'Passwords and MFA', /[Пп]арол|MFA/],
     ['vpn', 'VPN, IPsec, GRE', 'VPN, IPsec, GRE', /VPN|IPsec|GRE|Crypto/], ['threat', 'Угрозы и люди', 'Threats and people', /Угроз|Уязвим|Обучение|Физическ/]]],
   ['Автоматизация', 'Automation', [
-    ['api', 'REST API и JSON', 'REST APIs and JSON', /REST|JSON/], ['auto', 'Ansible, Terraform, SDN, ИИ', 'Ansible, Terraform, SDN, AI', /Ansible|Terraform|SDN|Автоматиз|ИИ/]]],
+    ['api', 'REST API и JSON', 'REST APIs and JSON', /REST|JSON/], ['auto', 'Ansible, Terraform, SDN, ИИ', 'Ansible, Terraform, SDN, AI', /Ansible|Terraform|SDN|SD-Access|Автоматиз|ИИ/]]],
 ];
 const L = S.flatMap(s => s[2]), by = Object.fromEntries(L.map(t => [t[0], t])), has = (id, topic) => by[id][3].test(topic), of = topic => L.filter(t => t[3].test(topic)).map(t => t[0]);
 /* первая версия игры (24.12.2026): 55 тикетов и 72 карточки. Всё, чего здесь нет, «новое», пока не решено */

@@ -1194,7 +1194,7 @@
  "pairs|p-stp-terms|p|2|1": "Serves a segment from the root side",
  "pairs|p-stp-terms|p|3|1": "A closed spare path to the root",
  "pairs|p-stp-terms|p|4|1": "Learns MACs, doesn't pass data yet",
- "sit|s-neighbor-who|topic": "LAN and WAN",
+ "sit|s-neighbor-who|topic": "CDP and LLDP",
  "sit|s-neighbor-who|say": "There's no network diagram, and you need to know which Cisco switch is connected to port Gi0/2 and which of its ports the cable goes into. The server room at the other end is an hour away. Where do you start?",
  "sit|s-neighbor-who|a|0": "Run show cdp neighbors and find the Gi0/2 line",
  "sit|s-neighbor-who|a|1": "Shut down Gi0/2 and see who complains first",

@@ -12,7 +12,7 @@ const rt = 'R1', sw = 'SW1', C0 = 'coffee', M = [['exec', C0, rt, []], ['exec', 
   ...(wn ? [['exec', wlc.id, wn, []], ['cfg', wlc.id, wn, ['conf t']], ...[['wlan ZZ 9 ZZ'], ['wireless profile policy ZZ'], ['wireless profile flex ZZ'], ['wireless tag policy ZZ'], ['wireless tag site ZZ'], ['wireless tag rf ZZ'], ['ap 0011.2233.4455']].map(x => ['', wlc.id, wn, ['conf t', ...x]])] : [])];
 const PORT = new Set([...S.PN.tcp, ...S.PN.udp].map(x => x[0]));
 for (const [, cl, d, enter] of M) {
-  const c = dev(cl, d), set = () => { c.m = 'exec'; c.ask = null; c.after = null; c.range = null; c.cls = null; c.priv = 1; for (const l of enter) { const o = c.run(l); c.ask = null; if (/Invalid|Incompl/.test(o)) err('вход в режим', d + ' ' + l + ' ' + o); } }; who = c; set(); const name = d + ' ' + c.prompt(), sig = c.m, seen = new Set(); let runs = 0;
+  const c = dev(cl, d), set = () => { c.m = 'exec'; c.ask = null; c.range = null; c.cls = null; c.priv = 1; for (const l of enter) { const o = c.run(l); c.ask = null; if (/Invalid|Incompl/.test(o)) err('вход в режим', d + ' ' + l + ' ' + o); } }; who = c; set(); const name = d + ' ' + c.prompt(), sig = c.m, seen = new Set(); let runs = 0;
   /* 1. от справки к консоли */
   const walk = (path, lab, depth, up = []) => {
     const key = lab.join(' '); if (seen.has(key) || depth > 16) return; seen.add(key); nS++; const line = path.length ? path.join(' ') + ' ' : '', r = c.next(line, 1); if (r.bad) return err('справка предложила, но дальше не знает', name + line + '| ' + r.bad);

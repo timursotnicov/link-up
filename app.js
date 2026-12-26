@@ -492,10 +492,10 @@ const acts = (l, pr) => { l = l.trim(); return !!l && !(/\(config/.test(pr) ? /^
 /* z: строку закончили не вводом, а Ctrl+Z (выполнить и выйти из настройки) или Ctrl+C (бросить) */
 function enter(z = '') {
   const c = cli(), l = T.line, stop = z === '^C'; setLine(''); T.hi = 0; const pw = c.ask?.secret; log('in', c.prompt() + (pw ? '' : l) + z); if (!z && /^(cls|clear)$/i.test(l.trim())) { T.logs[T.dev] = [['', '']]; $('#log').textContent = ''; return line(); }
-  c.did = 0; let o = stop && c.ask?.stop?.() || ''; if (stop) { c.ask = null; T.pend = null; } const nx = !c.os; if (!stop && (c.ask || nx && acts(l, c.prompt()))) T.did = 1;
+  c.did = 0; let o = stop && c.ask?.stop?.() || ''; if (stop) { c.ask = null; cli().pend = null; } const nx = !c.os; if (!stop && (c.ask || nx && acts(l, c.prompt()))) T.did = 1;
   try { if (!stop && (l || !z)) o = c.run(l); if (z && /\(config/.test(c.prompt())) o = [o, c.run('end')].filter(Boolean).join('\n'); } catch (e) { o = tr('% Внутренняя ошибка симулятора: ', '% Internal simulator error: ') + e.message; console.error(e); }
   if (c.did) T.did = 1; const tl = /^(?:do )?ter\S* le\S* (\d+)$/i.exec(l.trim()); if (tl) c.tl = +tl[1]; if (o) out(/^%(?!Warning|[A-Zv\d_]+-\d-)|Invalid input/m.test(o) ? 'bad' : '', o); line(); dots(); if (cli().ask?.secret && !T.pwSaid) { T.pwSaid = 1; log('sys', tr('Пароль при вводе не виден, на настоящем устройстве так же. Набери его и нажми Ввод.', 'The password stays invisible while you type, just like on a real device. Type it and press Enter.')); }
-  if (T.L && !pw && !c.via) lesCmd(z ? l || 'end' : l, o || ''); clearTimeout(T.kt); T.kt = setTimeout(() => { keep(); conKeep(); }, 500); if (T.pend && !cli().ask && !T.busy) feed('');
+  if (T.L && !pw && !c.via) lesCmd(z ? l || 'end' : l, o || ''); clearTimeout(T.kt); T.kt = setTimeout(() => { keep(); conKeep(); }, 500); if (cli().pend && !cli().ask && !T.busy) feed('');
 }
 /* ---- компьютер: консоль как терминал ---- */
 /* длинный вывод идёт страницами. Пока страница не пролистана, игрок её не видел: в журнал она попадает по мере чтения */
@@ -510,9 +510,17 @@ function more(k) {
 function lostIn(L) { let r = 0; for (let c = T.cli[T.dev]; c; c = c.child) if (c.drop) { c.drop = 0; r = 1; } if (r && L.some(x => x.trim())) log('sys', tr('Связь оборвалась, остаток вставки пропал.', 'The connection dropped, the rest of the paste is lost.')); return r; }
 /* вставка: строка за строкой; на вопросе консоли останавливается и продолжается после ответа. Баннер и пароль берут следующую строку сами */
 function feed(t) {
-  const L = [...(T.pend || []), ...(t ? t.replace(/\r/g, '').split('\n') : [])]; T.pend = null; T.busy = 1; let first = !!t; lostIn([]);
-  while (L.length > 1) { const a = L.shift(), [x, y] = first ? cut() : [T.line, '']; first = false; setLine(x + a + y); enter(); if (lostIn(L)) L.splice(0, L.length, ''); const q = cli().ask; if (q?.q && !q.secret) { if (L.some(x => x.trim())) { T.pend = L; log('sys', tr('Вставка ждёт твоего ответа на вопрос, потом продолжится.', 'The paste is waiting for your answer, then it goes on.')); } T.busy = 0; line(); return toEnd(); } }
-  T.busy = 0; const [x, y] = cut(); setLine(x + (L[0] || '') + y, y.length); line(); toEnd();
+  const c = cli(); let L;
+  if (t) {
+    L = t.replace(/\r/g, '').split('\n');
+    if (c.pend && c.ask && L.length > 1) {
+      const pend = c.pend; c.pend = null; const ans = L.shift();
+      L = L.length === 1 && !L[0] ? [ans, ...pend] : [ans, ...(pend.at(-1) === '' ? pend.slice(0, -1) : pend), ...L];
+    }
+  } else { L = c.pend || []; c.pend = null; }
+  T.busy = 1; let first = !!t; lostIn([]);
+  while (L.length > 1) { const a = L.shift(), [x, y] = first ? cut() : [T.line, '']; first = false; setLine(x + a + y); enter(); if (lostIn(L)) L.splice(0, L.length, ''); const q = cli().ask; if (q?.q && !q.secret) { if (/^Reset .*OSPF/.test(q.q) && L.length > 1 && /^(yes|ye|y|n|no|)$/i.test(L[0].trim())) continue; if (L.some(x => x.trim())) { cli().pend = L; log('sys', tr('Вставка ждёт твоего ответа на вопрос, потом продолжится.', 'The paste is waiting for your answer, then it goes on.')); } T.busy = 0; line(); return toEnd(); } }
+  T.busy = 0; const cur = cli(); if (cur.pend && !cur.ask) return feed(''); const [x, y] = cut(); setLine(x + (L[0] || '') + y, y.length); line(); toEnd();
 }
 /* настоящее невидимое поле ввода у курсора: через него работают вставка, меню браузера и ввод с подсказками системы */
 function ptyUp() {
@@ -559,8 +567,8 @@ addEventListener('keydown', e => {
   const m = { Enter: 'enter', Backspace: 'del', Tab: 'tab', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', '?': '?' }[k]; if (m === 'tab' && !T.line && (e.shiftKey || e.target.id !== 'tty')) return; if (m) { e.preventDefault(); toEnd(); key(m); if (pty()) toEnd(); return; } if (k.length === 1) typed(() => { const [l, r] = cut(); T.line = l + k + r; });
 });
 addEventListener('paste', e => {
-  if (!T || view !== 'ticket' || !sheet.hidden) return; const t = e.clipboardData?.getData('text') || ''; if (pty()) { e.preventDefault(); if (!t) return; if (T.more) more('q'); return feed(t); }
-  const L = t.split(/\r?\n/); lostIn([]); let lost = 0; L.forEach((l, i) => { if (lost) return; if (i < L.length - 1) { const [a, b] = i ? [T.line, ''] : cut(); setLine(a + l + b); enter(); lost = lostIn(L.slice(i + 1)); } else { const [a, b] = cut(); setLine(a + l + b, b.length); } }); line(); });
+  if (!T || view !== 'ticket' || !sheet.hidden) return; const t = e.clipboardData?.getData('text') || ''; e.preventDefault(); if (!t) return; if (T.more) more('q'); feed(t);
+});
 
 /* ---- адреса на схеме: игрок сам записывает, где какой адрес. В сюжете живут вместе с сетью клиента, на дежурстве до конца звонка ---- */
 const notes = () => T.notes || cdoc(T.cl.id).notes || {};
@@ -842,7 +850,7 @@ const lesEv = e => { if (T?.L && !T.ok && T.L.steps[T.i].ev === e && $('#les')?.
 function lesState() { if (!T?.L || T.ok) return; const s = T.L.steps[T.i]; if (s.saved ? T.net.d[s.saved].saved === new Sim.Cli(T.net, s.saved).text() : s.test && T.net.test(typeof s.test === 'function' ? { f: s.test } : { c: s.test }) && !(/\nend$/.test(s.c || '') && conf())) pass(); }
 function lesCmd(l, o) { const s = T.L.steps[T.i]; if (T.ok) return; if (T.dev === s.dev) { T.typed.push(l); const same = s.c && abbr(l, s.c);
     /* верная команда, а поломки уже нет: шаг засчитан, объяснение с оговоркой */
-    if (s.out && !/% ?(Invalid|Incomplete|Ambiguous)/.test(o)) { if (new RegExp(s.out, 'i').test(o) && (!s.cmd || same)) return pass(); if (same) { T.early = 1; return pass(); } } } lesState(); if (!T.ok) drawLes(); }
+    if (s.out && !/% ?(Invalid|Incomplete|Ambiguous)/.test(o)) { if (new RegExp(s.out, 'i').test(o) && (!s.cmd || same)) return pass(); if (same && !s.strict) { T.early = 1; return pass(); } } } lesState(); if (!T.ok) drawLes(); }
 function lshow() {
   const s = T.L.steps[T.i], n = T.i; if (s.q) { T.pick = 0; return pass(); } if (s.ev === 'map') return tab('map'); if (s.ev === 'check') return check(); if (s.ev) return ACT.dev(s.ev.slice(4));
   if (T.dev !== s.dev || T.tab !== 'con') { T.dev = s.dev; tab('con'); drawCon(); } if (s.pc) { const p = T.net.d[s.dev].pc; delete p.dhcp; Object.assign(p, T.cl.net.dev[s.dev].pc, s.pc); T.net.touch(); T.net.S; log('sys', tr('Настройки адаптера применены.', 'Adapter settings applied.')); return lesState(); }

@@ -2549,7 +2549,6 @@ class Cli {
   }
   run(raw) {
     if (this.ask) { const f = this.ask.f; this.ask = null; return f(raw.trim()) || ''; }
-    if (this.after) { const f = this.after; this.after = null; if (/^(y|yes|n|no)$/i.test(raw.trim())) { f(raw.trim()); return ''; } }
     const line = this.os || !this.pc ? raw.trim() : raw.trim().replace(/^(ipconfig|ping|tracert|arp)(?=[\/-])/i, '$1 '); if (!line) return ''; if (this.hist[this.hist.length - 1] !== line) this.hist.push(line);
     if (this.pc) { const err = !this.d.phone && badOpt(this, line); if (err) return err; G.CAP?.live(this.net)?.cmd(this.n, line); return this.win(line); }
     if (line[0] === '!') return '';
@@ -2945,15 +2944,15 @@ class Cli {
       case 'debug': if (n.sw(this.n) && /^span\S*\s+ev/i.test(a.slice(1).join(' '))) { this.d.dbg = 1; return 'Spanning Tree event debugging is on'; } return tr('% debug на загруженном узле может его положить. Здесь хватит show и ping.', '% debug can take down a busy device. show and ping are enough here.');
     } return '';
   }
-  /* сброс OSPF спрашивает, и Enter значит «нет». Во вставленном тексте вопрос отвечает за себя сам, а строку с ответом, если она там есть, учитывает */
+  /* сброс OSPF спрашивает, и Enter значит «нет». Вставка ждёт ответа, если следующая строка не ответ */
   clrOspf(a) {
     const n = this.net, d = this.d, V = a[1] === 'ipv6' ? 6 : 4, K = V === 6 ? 'ridOld6' : 'ridOld', id = /^\d+$/.test(a[3]) ? a[3] : '', procs = n.oprocs(this.n, V), target = id ? procs.find(s => s.h.split(' ').pop() === id) : null; if (id && !target) return `%OSPF: No router process ${id}`;
-    const t = id ? `Reset OSPF process ${id}? [no]: ` : 'Reset ALL OSPF processes? [no]: ', was = [d[K] ? { ...d[K], m: d[K].m ? { ...d[K].m } : undefined } : undefined, { ...n.rt.dr }], done = () => { n.touch(); n.S; return ''; }, go = () => {
+    const t = id ? `Reset OSPF process ${id}? [no]: ` : 'Reset ALL OSPF processes? [no]: ', done = () => { n.touch(); n.S; return ''; }, go = () => {
       if (target) { if (d[K]) { if (d[K].m) delete d[K].m[target.h]; if (d[K].s === target) { const rem = Object.entries(d[K].m || {}).find(([hk]) => procs.some(p => p.h === hk)); if (rem) { d[K].s = procs.find(p => p.h === rem[0]); d[K].id = rem[1]; } else delete d[K]; } else if (d[K].m && !Object.keys(d[K].m).length && !procs.includes(d[K].s)) delete d[K]; } const ifs = new Set(n.oif(this.n, V).filter(x => x.proc === target).map(x => V + '|' + this.n + '|' + x.f.n)); for (const k in n.rt.dr || {}) if (ifs.has(k)) delete n.rt.dr[k]; }
       else { delete d[K]; for (const k in n.rt.dr || {}) if (k.startsWith(V + '|' + this.n + '|')) delete n.rt.dr[k]; }
       return done();
     };
-    if (this.auto) return go(); if (G.CAP?.pasting?.()) { go(); this.after = x => { if (/^n/i.test(x)) { if (was[0]) d[K] = was[0]; n.rt.dr = was[1]; done(); } }; return t + 'yes'; }
+    if (this.auto) return go();
     const ask = () => this.q(t, 'no', x => { if ('yes'.startsWith(x.toLowerCase())) return go(); if ('no'.startsWith(x.toLowerCase())) return ''; ask(); return "% Please answer 'yes' or 'no'."; }); return ask();
   }
   /* вопрос консоли: ответ придёт следующей строкой, пустая строка значит значение в скобках. Без игрока (загрузка конфигурации) вопросов нет */
@@ -3020,9 +3019,9 @@ class Cli {
   /* ping, traceroute, telnet и ssh по имени: сначала ip host, потом сервер имён */
   named(cmd) {
     const t = cmd.trim().split(/\s+/), k = t[0].toLowerCase(), i = /^s/.test(k) ? t.length - 1 : /^ip(v6)?$/i.test(t[1] || '') ? 2 : 1, x = t[i] || '', n = this.net.S; if (!/^[a-z][\w.-]*$/i.test(x) || /^s/.test(k) && t.length < 4 || i === 1 && /^(ip|ipv6|mpls|vrf)$/i.test(x)) return null;
-    const h = n.dnsRec(n.hosts(this.n), x.toLowerCase()); if (!h && this.d.g.includes('no ip domain lookup')) return /^p/.test(k) ? '% Unrecognized host or address, or protocol not running.' : /^t/.test(k) && !/^te/.test(k) ? '% Unrecognized host or address.' : `% Unknown command or computer name, or unable to find computer address`;
-    const dm = n.gl(this.n, /^ip domain-name (\S+)/)?.[1]; let r = n.resolve(this.n, x); if (!r.ip && dm && !x.includes('.')) r = n.resolve(this.n, x + '.' + dm); if (h) { t[i] = r.ip; return r.ip ? { cmd: t.join(' '), say: '' } : '% Unrecognized host or address, or protocol not running.'; }
-    G.CAP?.live(n)?.dns(this.n, x, n.nsL(this.n)); const L = n.nsL(this.n), say = `Translating "${x}"...domain server ${(L.length ? L : ['255.255.255.255']).map(y => `(${UP(y)})`).join(' ')}`; if (!r.ip) return say + '\n% Unrecognized host or address, or protocol not running.'; t[i] = r.ip; (this.d.hc ||= {})[x] = r.ips; return { cmd: t.join(' '), say: say + ' [OK]\n' };
+    const r = n.resolve(this.n, x); if (!r.ip && this.d.g.includes('no ip domain lookup')) return /^p/.test(k) ? '% Unrecognized host or address, or protocol not running.' : /^t/.test(k) && !/^te/.test(k) ? '% Unrecognized host or address.' : `% Unknown command or computer name, or unable to find computer address`;
+    if (r.rec?.perm && !r.srv) { t[i] = r.ip; return r.ip ? { cmd: t.join(' '), say: '' } : '% Unrecognized host or address, or protocol not running.'; }
+    G.CAP?.live(n)?.dns(this.n, n.iosName(this.n, x), n.nsL(this.n)); const L = n.nsL(this.n), say = `Translating "${x}"...domain server ${(L.length ? L : ['255.255.255.255']).map(y => `(${UP(y)})`).join(' ')}`; if (!r.ip) return say + '\n% Unrecognized host or address, or protocol not running.'; t[i] = r.ip; (this.d.hc ||= {})[x] = r.ips; return { cmd: t.join(' '), say: say + ' [OK]\n' };
   }
   /* параметры ping в любом порядке */
   pargs(ip, rest, cmd) {
@@ -3035,7 +3034,7 @@ class Cli {
     const n = this.net, dst = can6(a[1]), si = a.indexOf('source'), src = si < 0 ? null : is6(a[si + 1]) ? can6(a[si + 1]) : n.gua(n.iface(this.n, a[si + 1]) || {})[0]?.ip; if (si > 0 && (!src || !n.local(this.n, src))) return '% Invalid source. Must use IPv6 address or full interface name without spaces';
     const go = oif => {
       const size = a.includes('size') ? +a[a.indexOf('size') + 1] : 100, N = Math.min(100, Math.max(1, +(a.includes('repeat') ? a[a.indexOf('repeat') + 1] : 5))); n.live = N; const x = n.talk(this.n, dst, { src, size, oif }); n.live = 0; G.CAP?.live(n)?.ping(this.n, dst, { count: N, size, src, oif });
-      const none = !x.ok && x.st === 'fwd' && x.f.why === 'noroute' && x.f.at === this.n, far = !x.ok && x.st === 'fwd' && x.f.at !== this.n && !x.f.mute, m = x.ok ? '!' : far ? { acl: 'A', noroute: 'U', null: 'U', mtu: 'B', arp: 'H', ttl: 'T', loop: 'T' }[x.f.why] || '.' : '.', bad = x.ok && (x.f.crc || x.r.crc), L = Array.from({ length: N }, (_, i) => bad && i % 5 === 2 ? '.' : m), got = L.filter(c => c === '!').length;
+      const none = !x.ok && x.st === 'fwd' && x.f.why === 'noroute' && x.f.at === this.n, far = !x.ok && x.st === 'fwd' && x.f.at !== this.n && !x.f.mute, m = x.ok ? '!' : x.st === 'fwd' && x.f.at === this.n && x.f.why === 'mtu' ? 'B' : far ? { acl: 'A', noroute: 'U', null: 'U', mtu: 'B', arp: 'H', ttl: 'T', loop: 'T' }[x.f.why] || '.' : '.', bad = x.ok && (x.f.crc || x.r.crc), L = Array.from({ length: N }, (_, i) => bad && i % 5 === 2 ? '.' : m), got = L.filter(c => c === '!').length;
       return `Type escape sequence to abort.\nSending ${N}, ${size}-byte ICMP Echos to ${UP(dst)}, timeout is 2 seconds:` + (src ? `\nPacket sent with a source address of ${UP(src)}` : '') + (none ? '\n\n% No valid route for destination\nSuccess rate is 0 percent (0/1)' : `\n${L.join('')}\nSuccess rate is ${Math.floor(100 * got / N)} percent (${got}/${N})` + (got ? ', round-trip min/avg/max = 1/2/4 ms' : ''));
     };
     if (!lla(dst)) return go(); if (n.S.local(this.n, dst)) return go(n.l3[this.n].find(f => n.own6(f, dst)).n); const only = n.l3[this.n].filter(f => f.up && f.v6.length); if (this.auto || G.GAME_FAST) return only.length ? go(only[0].n) : go();
@@ -3168,8 +3167,9 @@ class Cli {
     }
     const U = /^(https?:\/\/)?(?:\[[^\]]*\]|[^\/:\[]+)(?::(\d+))?(?:\/|$)/.exec(isIp6(arg) ? '' : arg), hd = t.slice(1).some(x => /^(-\w*[iI]\w*|--include|--head)$/.test(x)), port = k === 'curl' ? +(U?.[2] || (/^https:/.test(arg) ? 443 : 80)) : k === 'ssh' ? 22 : 0; let host = (k === 'telnet' ? t.slice(1).find(x => !/^-[46]$/.test(x)) || arg : arg).replace(/^https?:\/\//, '').replace(/^.*@/, '').replace(/\/.*$/, ''); if (k === 'curl' && !isIp6(host)) host = host.replace(/:\d+$/, ''); host = host.replace(/^\[(.*)\]$/, '$1').replace(/%\w+$/, '');
     if (!['ping', 'tracert', 'traceroute', 'curl', 'ssh', 'telnet'].includes(k)) return `'${t[0]}' is not recognized as an internal or external command,\noperable program or batch file.`;
-    const ci = t.findIndex(x => /^[-/]n$/i.test(x)), count = k === 'ping' && ci > 0 ? +t[ci + 1] : 4;
-    if (!Number.isInteger(count) || count < 1 || count > 20) return 'Bad value for option -n, valid range is from 1 to 20.';
+    const ci = t.findIndex(x => /^[-/]n$/i.test(x)), rawStr = k === 'ping' && ci > 0 ? t[ci + 1] : '4', rawN = /^\d+$/.test(rawStr) ? +rawStr : 0;
+    if (rawN < 1 || rawN > 4294967295) return 'Bad value for option -n, valid range is from 1 to 4294967295.';
+    const count = Math.min(rawN, 20);
     let szi = t.indexOf('-l'), size = 32; if (k === 'ping' && szi > 0) { size = +t[szi + 1] || 32; host = t.slice(1).find((x, i) => isIp(x) || isIp6(x) || /\.[a-z]/i.test(x)) || host; if (size > 65500) return 'Bad value for option -l, valid range is from 0 to 65500.'; }
     if (/^127\./.test(host)) return k === 'ping' ? `\nPinging ${host} with ${size} bytes of data:\n` + `Reply from ${host}: bytes=${size} time<1ms TTL=128\n`.repeat(count) + `\nPing statistics for ${host}:\n    Packets: Sent = ${count}, Received = ${count}, Lost = 0 (0% loss),` : `${k}: connect to host ${host}: Connection refused`;
     const fam = t.includes('-6') ? 6 : t.includes('-4') ? 4 : 0, r = name(host); this.keep(host, r); if (fam && r.ips) { r.ips = r.ips.filter(x => is6(x) === (fam === 6)); r.ip = r.ips[0]; } if (r.ip && isIp6(host)) host = r.ip; if (/^(ping|trace)/.test(k) && r.ip && is6(r.ip)) return this.winPing6(k, host, r.ip, size, count);

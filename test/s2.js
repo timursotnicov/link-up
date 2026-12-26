@@ -27,7 +27,12 @@ part('wifi', () => {
   g('WLC', 'conf t; radius server R1; key Wrong'); ok('не тот ключ RADIUS: сервер молчит', w().st === 'auth' && w().why === 'dead', w()); g('WLC', 'key RadKey1; end'); ok('ключ верный', w().st === 'ok', w());
   g('SW1', 'conf t; ip access-list extended RADF; deny udp any any eq 1812; permit ip any any; interface vlan 99; ip access-group RADF in; end'); ok('фильтр на 1812 на пути: сервер в той же сети, фильтр не мешает', w().st === 'ok'); put('LAP1', { ssid: 'STAFF', psk: 'Coffee-2026', user: undefined, pass: undefined });
   g('SW1', 'conf t; ip access-list extended CAP; deny udp any any eq 5246; permit ip any any; interface vlan 10; ip access-group CAP in; end'); ok('фильтр CAPWAP ломает точку и клиента', j().st === 'path' && !t('wifi', 'LAP1') && w().st === 'nonet', [j(), w()]); o = g('AP1', 'show logging'); ok('журнал точки', /No response from 10\.0\.99\.5/.test(o), o);
-  g('SW1', 'conf t; no ip access-list extended CAP; ip access-list extended CAP; deny udp any any eq 5247; permit ip any any; end'); ok('только 5247', j().st === 'data', j()); g('SW1', 'conf t; interface vlan 10; no ip access-group CAP in; end'); ok('снова работает', j().st === 'ok' && w().st === 'ok', [j(), w()]);
+  g('SW1', 'conf t; no ip access-list extended CAP; ip access-list extended CAP; deny udp any any eq 5247; permit ip any any; end'); ok('только 5247', j().st === 'data', j());
+  for (const cmd of ['show wireless stats ap join summary', 'show logging']) {
+    o = g('WLC', cmd); ok('WLC 5247 ' + cmd, /DTLS close alert from peer/.test(o) && !/Join request timer expired/.test(o), o);
+  }
+  ok('AP 5247', /Data keepalive to port 5247: no response/.test(g('AP1', 'show logging')));
+  g('SW1', 'conf t; interface vlan 10; no ip access-group CAP in; end'); ok('снова работает', j().st === 'ok' && w().st === 'ok', [j(), w()]);
   g('SW1', 'conf t; interface gi0/1; switchport trunk allowed vlan 10,30,99; end'); ok('VLAN 20 снят с транка: сеть есть, адреса нет', w().st === 'noip' && /^169|^$/.test(w().ip), w()); g('SW1', 'conf t; interface gi0/1; no switchport trunk allowed vlan; end'); ok('VLAN вернулся', w().st === 'ok', w());
   g('SW1', 'conf t; interface fa0/5; shutdown; end'); ok('порт точки выключен', j().st === 'link' && w().ap === 'AP2' && w().st === 'slow', [j(), w()]); g('SW1', 'conf t; interface fa0/5; no shutdown; end');
   /* консоль контроллера */
@@ -207,6 +212,12 @@ part('sec', () => {
   const cw76 = new S.Cli(nw76, 'R1'); cw76.priv = 1; for (const l of ['conf t', 'no ipv6 access-list LAB6-IN', 'ipv6 access-list LAB6-IN', 'deny icmp any 2001:db8:50:20::/64', 'permit ipv6 any any', 'end']) cw76.run(l);
   ok('#14 college-w7 IPv6: запрет только ICMP не проходит', !w7.tests.every(t => nw76.test(t)));
   const w11 = col.wild.find(t => t.id === 'college-w11');
+  const shop = S.make(col, col.tasks.length - 1), last = col.tasks.at(-1);
+  S.patch(shop, last.apply); S.patch(shop, last.fix); S.fault(shop, w11.apply);
+  const summary = () => new S.Cli(shop, 'WLC').run('show wireless stats ap join summary');
+  ok('college-w11 FlexConnect хранит причину отключения', shop.wlc('WLC').aps.find(a => a.dev === 'AP-SHOP')?.was === 'data' && /AP-SHOP .*Not Joined +Run +DTLS close alert from peer/.test(summary()), summary());
+  S.patch(shop, w11.fix);
+  ok('college-w11 восстановление', /AP-SHOP .* Joined +NA +NA/.test(summary()), summary());
   const nw11 = S.make(col, w11.at); S.fault(nw11, w11.apply); S.patch(nw11, { R1: 'ip access-list extended SHOP-IN\n 5 permit ip any host 10.60.50.5' });
   const nw11i = S.make(col, w11.at); S.fault(nw11i, w11.apply); S.patch(nw11i, { R1: 'ip access-list extended SHOP-IN\n 5 deny icmp any host 10.60.50.5\n 6 permit ip any host 10.60.50.5' });
   ok('#15 college-w11: открытый WLC:443 (включая ICMP-only deny) падает', !w11.tests.every(t => nw11.test(t)) && !w11.tests.every(t => nw11i.test(t)));

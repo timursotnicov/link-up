@@ -17,8 +17,12 @@ for (const [w, h, touch, nm] of [[390, 700, true, 'phone'], [320, 480, true, 'sm
   await p.selectOption('#cap [name=kind]', 'web'); await p.click('#cap form .btn'); await p.waitForTimeout(150); await shot(p, `${nm}-${lg}-3web`); await p.click('#cap [data-c=run]'); if (await p.evaluate(() => GAME.T.cap.by[GAME.T.dev].ses.on)) bad(nm, 'стоп не останавливает');
   /* уход из тикета закрывает окно */
   await p.evaluate(() => { location.hash = 'cards'; }); await p.waitForTimeout(150); if (await p.$('#cap')) bad(nm, 'окно осталось после тикета');
-  /* сброс OSPF: набранный спрашивает, вставленный отвечает сам */
-  await p.evaluate(() => { GAME.open('replay', 'dc', 0); }); await ready(p); await dev(p, 'DSW2'); await paste(p, 'clear ip ospf process\nshow clock\n'); const lg2 = () => p.evaluate(() => [GAME.T.logs.DSW2.map(x => x[1]).join('\n'), !!GAME.T.cli.DSW2.ask]); let z = await lg2(); if (!/\[no\]: yes/.test(z[0]) || z[1]) bad(nm, 'вставка clear ip ospf', z[0].slice(-300));
+  /* сброс OSPF: и набранный, и вставленный ждут ответа */
+  await p.evaluate(() => { GAME.open('replay', 'dc', 0); }); await ready(p); await dev(p, 'DSW2'); await paste(p, 'clear ip ospf process\nshow clock\n'); const lg2 = () => p.evaluate(() => [GAME.T.logs.DSW2.map(x => x[1]).join('\n'), !!GAME.T.cli.DSW2.ask]); let z = await lg2(); if (!z[1] || /\[no\]: yes|show clock/.test(z[0])) bad(nm, 'clear должен ждать ответа', z[0].slice(-300));
+  await paste(p, '\n'); z = await lg2(); if (z[1] || !/show clock/.test(z[0]) || /\[no\]: yes/.test(z[0])) bad(nm, 'Enter отменяет сброс и продолжает вставку', z[0].slice(-300));
+  await paste(p, 'clear ip ospf process\nno\n'); z = await lg2(); if (z[1] || !/\[no\]: no/.test(z[0])) bad(nm, 'встроенный ответ no', z[0].slice(-300));
+  await paste(p, 'clear ip ospf process\nshow clock\n'); z = await lg2(); if (!z[1]) bad(nm, 'второй clear должен ждать ответа', z[0].slice(-300));
+  await paste(p, 'yes\nshow ver\n'); z = await lg2(); const tail = z[0].slice(z[0].lastIndexOf('clear ip ospf process')); if (z[1] || tail.indexOf('show clock') < 0 || tail.indexOf('show ver') < 0 || tail.indexOf('show clock') > tail.indexOf('show ver')) bad(nm, 'порядок очереди вставки нарушен', tail.slice(-300));
   if (!touch) { await p.keyboard.type('clear ip ospf process'); await p.keyboard.press('Enter'); z = await lg2(); if (!z[1]) bad(nm, 'набранный clear не спросил', z[0].slice(-300)); await p.keyboard.type('yes'); await p.keyboard.press('Enter'); if ((await lg2())[1]) bad(nm, 'yes не принят'); }
   await p.evaluate(() => { location.hash = 'cards'; }); await p.waitForTimeout(150);
   /* карточка */

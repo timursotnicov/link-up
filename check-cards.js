@@ -1,7 +1,7 @@
 // node check-cards.js [show]: проверка cards.js; show печатает строки, отмеченные как неверные
 require('./cards.js');
 const { line, read, pairs, sit = [], cap = [] } = globalThis.CARDS, W = 44;
-const T = new Set('Адресация,VLAN,Транк,DHCP,DNS,NAT,ACL,Маршрутизация,OSPF,BGP,IPsec,GRE,EtherChannel,STP,HSRP,SSH,Порты,Port security,MTU,Кабели,Оптика,PoE,Консоль,Режимы IOS,Конфигурация,Роли устройств,LAN и WAN,Модель OSI,Ethernet,ARP,IPv4,ICMP,TCP и UDP,Захват пакетов,IPv6,WLAN,WPA,CAPWAP,FlexConnect,Радио,Роуминг,Точки доступа,Угрозы,Уязвимости,Обучение людей,Физический доступ,Пароли,Политика паролей,MFA,VPN,DHCP snooping,DAI,AAA,802.1X,NTP,QoS,Syslog,SNMP,VRRP,FTP и TFTP,Архитектура сети,VRF,Виртуализация,Облака,Автоматизация,SDN,REST API,JSON,Ansible и Terraform,ИИ в сетях'.split(','));
+const T = new Set('Адресация,VLAN,Транк,DHCP,DNS,NAT,ACL,Маршрутизация,OSPF,BGP,IPsec,GRE,EtherChannel,STP,HSRP,SSH,Порты,Port security,MTU,Кабели,Оптика,PoE,Консоль,Режимы IOS,Конфигурация,Роли устройств,LAN и WAN,Модель OSI,Ethernet,ARP,IPv4,ICMP,TCP и UDP,Захват пакетов,IPv6,WLAN,WPA,CAPWAP,FlexConnect,Радио,Роуминг,Точки доступа,Угрозы,Уязвимости,Обучение людей,Физический доступ,Пароли,Политика паролей,MFA,VPN,DHCP snooping,DAI,AAA,802.1X,NTP,QoS,Syslog,SNMP,VRRP,FTP и TFTP,Архитектура сети,VRF,Виртуализация,Облака,Автоматизация,SDN,SD-Access,CDP и LLDP,REST API,JSON,Ansible и Terraform,ИИ в сетях'.split(','));
 let err = 0; const ids = new Set(), wide = [];
 const E = (c, m) => { err++; console.log('ОШИБКА', c.id, m); };
 const text = v => typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(text) : [];

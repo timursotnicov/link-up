@@ -50,6 +50,34 @@ const v6 = (o = {}) => mk({
   A: { t: 'p', pc: { ip: '10.0.1.10', len: 24, gw: '10.0.1.1', dns: '10.0.99.80' } }, M: { t: 'p', os: 'mac', pc: { ip: '10.0.1.11', len: 24, gw: '10.0.1.1', dns: '10.0.99.80' } }, U: { t: 'p', os: 'linux', pc: { ip: '10.0.1.12', len: 24, gw: '10.0.1.1', dns: '10.0.99.80' } }, W: { t: 'v', pc: { ip: '10.0.99.80', len: 24, gw: '10.0.99.1', ip6: '2001:db8:99::80/64', gw6: '2001:db8:99::1' } }, SW: { t: 's', cfg: o.sw || '' }, KIT: { t: 'r', cfg: o.kit || 'interface Gi0/0\n shutdown' }
 }, [['A', '', 'SW', 'Fa0/1'], ['M', '', 'SW', 'Fa0/2'], ['U', '', 'SW', 'Fa0/3'], ['KIT', 'Gi0/0', 'SW', 'Fa0/9'], ['R1', 'Gi0/0', 'SW', 'Gi0/1'], ['R1', 'Gi0/1', 'R2', 'Gi0/1'], ['W', '', 'R2', 'Gi0/0']], { svc: { W: [80, 443] }, dns: { '10.0.99.80': { 'www.x.example': ['10.0.99.80', '2001:db8:99::80'], 'six.x.example': '2001:db8:99::80', 'shop.x.example': 'www.x.example', '10.0.99.80': 'www.x.example', '2001:db8:99::80': 'www.x.example' } } });
 {
+  {
+    const z = v6();
+    z.g('R1', 'conf t; ip name-server 10.0.99.80; ip domain-name x.example; end');
+    ok('IOS DNS suffix', z.net.resolve('R1', 'six').ip === '2001:db8:99::80' && /!!!!!/.test(z.g('R1', 'ping www')));
+    ok('IOS FQDN без повторного суффикса', !z.net.resolve('R1', 'www.other').ip && z.net.resolve('R1', 'www.x.example').ip);
+    ok('IOS trailing dot не дополняется суффиксом', !z.net.resolve('R1', 'www.').ip && z.net.resolve('R1', 'www.x.example.').ip === '2001:db8:99::80');
+    {
+      const y = mk({ R1: { t: 'r', cfg: I('Loopback0', '10.0.1.1' + M24) + '\nipv6 host only6 2001:db8:99::80\nip name-server 10.0.1.99' } }, []);
+      const o = y.g('R1', 'ping only6');
+      ok('статический IPv6 host без IPv6 не шлёт DNS', !/Translating/.test(o) && /Unrecognized/.test(o), o);
+    }
+    {
+      const y = mk({
+        PC: { t: 'p', pc: { ip: '10.0.1.10', len: 24, gw: '10.0.1.1', dns: '10.0.1.1' } },
+        R1: { t: 'r', cfg: I('Gi0/0', '10.0.1.1' + M24) + I('Gi0/1', '10.0.12.1' + M24) + '\nip dns server\nip domain-name wrong.test\nip name-server 10.0.12.2' },
+        R2: { t: 'r', cfg: I('Gi0/1', '10.0.12.2' + M24) + '\nip dns server\nip host web.wrong.test 10.0.12.2' },
+      }, [['PC', '', 'R1', 'Gi0/0'], ['R1', 'Gi0/1', 'R2', 'Gi0/1']]);
+      const wire = CAP.wire(y.net), ses = wire.open('R1|GigabitEthernet0/1');
+      const po = y.g('PC', 'ping web'); wire.close(ses);
+      const qs = CAP.mark(ses.ev).filter(f => f.dns && !f.dns.qr).map(f => f.dns.q);
+      ok('cap.js: форвардер DNS не дописывает свой domain-name', qs.length > 0 && qs.every(q => q === 'web') && /could not find host/.test(po) && !CAP.mark(ses.ev).some(f => f.dns?.qr && (f.dns.a || f.dns.an?.length)), JSON.stringify({ qs, po }));
+    }
+    z.g('R1', 'conf t; interface gi0/1; ipv6 mtu 1300; end');
+    for (const size of [1300, 1400]) {
+      const o = z.g('R1', 'ping ipv6 2001:db8:99::80 size ' + size);
+      ok('локальный MTU IPv6 ' + size, o.includes(size === 1300 ? '!!!!!' : 'BBBBB'), o);
+    }
+  }
   { const z = v6(), wire = CAP.wire(z.net), session = wire.open('A|Ethernet0');
     z.g('A','curl https://[2001:db8:99::80]'); wire.close(session);
     ok('IPv6 curl 443', CAP.mark(session.ev).some(f => f.tcp?.dp === 443)); }
@@ -103,9 +131,16 @@ const s7 = (o = {}) => mk({
   const T = (a, b, ra = 1, rb = 2) => mk({ R1: { t: 'r', cfg: I('Gi0/0', '10.0.12.1' + M24) + a + `\nrouter ospf 1\n router-id ${ra}.0.0.1\n network 10.0.0.0 0.255.255.255 area 0` }, R2: { t: 'r', cfg: I('Gi0/0', '10.0.12.2' + M24) + b + `\nrouter ospf 1\n router-id ${rb}.0.0.1\n network 10.0.0.0 0.255.255.255 area 0` } }, [['R1', 'Gi0/0', 'R2', 'Gi0/0']]), P = ' ip ospf network point-to-point', nb = (x, r) => x.g(r, 'show ip ospf neighbor'), x = T(P, ''), y = T(P, '', 3, 2);
   ok('point-to-point: прочерк', /^2\.0\.0\.1 +0 +FULL\/  -/m.test(nb(x, 'R1')), nb(x, 'R1')); ok('broadcast: сосед BDR', /^1\.0\.0\.1 +1 +FULL\/BDR/m.test(nb(x, 'R2')), nb(x, 'R2')); ok('старший сосед DR, и роль не скачет', /FULL\/DR /.test(nb(y, 'R2')) && (y.net.touch(), /FULL\/DR /.test(nb(y, 'R2'))), nb(y, 'R2'));
 }
-/* вставка отвечает на вопрос сама, clear ipv6 тоже спрашивает */
+/* Сброс OSPF требует согласия, в том числе при вставке. */
 {
-  const x = ring({}), C = globalThis.CAP, was = C.pasting, set = () => x.g('R1', 'conf t; router ospf 1; router-id 9.9.9.9; end'); set(); C.pasting = () => 1; x.g('R1', 'clear ip ospf process; no'); ok('вставка с no', !x.t('rid', 'R1', '9.9.9.9')); const o = x.g('R1', 'clear ip ospf process'); ok('вставка отвечает сама', /\[no\]: yes$/.test(o) && x.t('rid', 'R1', '9.9.9.9'), o); ok('yes следом не команда', x.g('R1', 'yes') === ''); C.pasting = was;
+  const x = ring({}), cli = new S.Cli(x.net, 'R1');
+  x.g('R1', 'conf t; router ospf 1; router-id 9.9.9.9; end');
+  for (const a of ['', 'no', 'yes']) {
+    cli.run('clear ip ospf process');
+    ok('OSPF ждёт ответа', cli.prompt() === 'Reset ALL OSPF processes? [no]: ' && !x.t('rid', 'R1', '9.9.9.9'));
+    cli.run(a);
+    ok('OSPF ответ ' + a, !cli.ask && !!x.t('rid', 'R1', '9.9.9.9') === (a === 'yes'));
+  }
   const c = new S.Cli(x.net, 'R1'); c.run('clear ipv6 ospf process'); ok('clear ipv6 спрашивает', /OSPF processes\? \[no\]: $/.test(c.prompt())); c.run(''); ok('Enter это no', c.prompt().endsWith('#'));
 }
 /* ---------- Волна 1 аудита: регрессии ---------- */

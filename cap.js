@@ -170,7 +170,7 @@ class Wire {
           for (const w of [0, 1, 1, 2]) {
             this.t += w; const sess = [], T = t === 'A' ? {} : { ty: t }, r = this.udp(n, s, sp, 53, { dns: { id, q: qn, ...T } }, 18 + qn.length, sess); if (!r.ok) { if (r.why === 'arp') break; continue; } this.t += .008;
             const Z = N.zone(s), fw = !Z && !this.pc(r.dev) && N.d[r.dev].g.includes('ip dns server'); if (!Z && !fw || !N.local(r.dev, s)) { this.err(r.dev, s, 3, 3, r.p, sess); break; }
-            let a = Z ? N.dnsRec(Z, name) : N.dnsRec(N.hosts(r.dev), name); if (fw && !a && this.depth < 4) { const tr1 = this.tries; this.dns_(r.dev, name, N.nsL(r.dev), 1, t); this.tries = tr1; a = N.ios(r.dev, name); if (a === undefined) continue; }
+            let a = Z ? N.dnsRec(Z, name) : N.dnsRec(N.hosts(r.dev), name); if (fw && !a && this.depth < 4) { const tr1 = this.tries; this.dns_(r.dev, name, N.nsL(r.dev), 1, t); this.tries = tr1; a = N.ios(r.dev, name, 1); if (a === undefined) continue; }
             const an = !a ? [] : lit ? [['PTR', a.ptr]] : [...a.cn.map(x => ['CNAME', x]), ...(t === 'AAAA' ? a.aaaa : a.a).map(x => [t, x])], b = this.back(r, { dns: { id, q: qn, qr: 1, ...T, ...(!a ? { nx: 1 } : an.length === 1 && t === 'A' ? { a: an[0][1] } : an.length ? { an } : {}) } }, (is6(s) ? 66 : 46) + qn.length + an.reduce((z, x) => z + (x[0] === 'AAAA' ? 28 : x[0] === 'A' ? 16 : 14 + x[1].length), 0), sess); if (b.ok) { got = a; break; }
           } if (got === undefined) break; }
         if (got === null && !fresh && !name.includes('.') && this.pc(n)) {
@@ -239,7 +239,7 @@ class Wire {
     if (k === 'ping' && this.os(n) === 'win') {
       const i = w.findIndex(x => /^[-\/]n$/i.test(x));
       if (i >= 0) {
-        if (!Number.isInteger(+w[i + 1]) || +w[i + 1] < 1 || +w[i + 1] > 20) return;
+        if (!/^\d+$/.test(w[i + 1] || '') || +w[i + 1] < 1 || +w[i + 1] > 4294967295) return;
         w[i] = '-n';
       }
     }
@@ -397,7 +397,7 @@ G.CAP.init = ({ T, ic, nameOf, chips, print, flash }) => {
   const QUICK = () => [['arp', 'arp'], ['icmp', 'icmp'], ['tcp', 'tcp'], ['dns', 'dns'], ['dhcp', 'dhcp'], ['IPv6', 'ipv6'], ['SYN', 'tcp.flags.syn == 1'], ['RST', 'tcp.flags.reset == 1'], [tr('повторы', 'retransmissions'), 'tcp.analysis.retransmission'], [tr('отказы ICMP', 'ICMP errors'), 'icmp.type == 3 || icmp.type == 11']], KIND = () => [['ping', tr('пинг', 'ping')], ['web', tr('открыть сайт', 'open a site')], ['dhcp', tr('получить адрес', 'get an address')], ['ssh', tr('зайти по SSH', 'log in over SSH')], ['trace', tr('трассировка', 'traceroute')]];
   const HOW = () => [tr('Одна строка это один кадр. Сверху видно, кто кому его отправил, снизу, что внутри.', 'One row is one frame. It shows who sent it to whom and what is inside.'), tr('Читай сверху вниз парами: вопрос и ответ. ARP request ждёт reply, SYN ждёт SYN, ACK, ping request ждёт reply.', 'Read from the top in pairs, question and answer. An ARP request waits for a reply, a SYN for a SYN, ACK, a ping request for a reply.'), tr('Нет ответа, повтор или красная строка: здесь и ищи, что сломалось.', 'A missing answer, a repeat or a red row is where to look for the fault.'), tr('Нажми на кадр, и откроются его слои. Лишнее убирают фильтры сверху.', 'Tap a frame to open its layers. The filters above hide the rest.')];
   /* сообщения IOS на консоли соседей; вставляют ли сейчас текст */
-  G.CAP.say = (net, d, t) => { if (T()?.net === net) print(d, [['', t]]); }; let pst = 0; addEventListener('paste', () => { pst = 1; setTimeout(() => { pst = 0; }); }, true); /* на телефоне вставка идёт мимо T.busy */ G.CAP.pasting = () => !!pst || !!T()?.busy;
+  G.CAP.say = (net, d, t) => { if (T()?.net === net) print(d, [['', t]]); };
   let el = null, dev = '', L = [], tm = 0; const wide = () => matchMedia('(min-width:940px)').matches, $ = q => el.querySelector(q);
   /* захваты живут вместе с сетью тикета: у новой сети список пустой */
   const store = () => { const t = T(); if (t.cap?.net !== t.net) t.cap = { net: t.net, by: {}, who: '', kind: 'ping', to: '', q: '' }; return t.cap; }, st = () => store().by[dev] ||= { ses: null, sel: 0 };
