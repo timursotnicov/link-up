@@ -1,0 +1,22 @@
+/* Адреса на схеме: порт берётся из консоли, длинный список раскрывается, всё можно скрыть, старые записи целы */
+import { phone, ready, dev, bad, shot, stop, paste } from './lib.mjs';
+const p = await phone(+process.env.W || 390, +process.env.H || 760), N = d => p.evaluate(d => (GAME.T.notes || GAME.S.docs['c_' + GAME.T.cl.id].notes || {})[d] || [], d), eq = (a, b, m) => JSON.stringify(a) === JSON.stringify(b) || bad(m, JSON.stringify(a), 'вместо', JSON.stringify(b));
+await p.evaluate(() => { GAME.open('replay', 'coffee', 5); }); await ready(p);
+/* старые записи без портов */
+await p.evaluate(() => { GAME.T.notes = { R1: ['192.168.10.1', '192.168.20.1', '192.168.30.1', '203.0.113.2'], GUEST: ['192.168.30.21'] }; }); await p.click('#tb-map'); await shot(p, 'a1');
+await dev(p, 'R1'); await paste(p, 'sh ip int br\n'); await p.click('#tb-map'); await shot(p, 'a2'); eq(await N('R1'), ['192.168.10.1 Gi0/0.10', '192.168.20.1 Gi0/0.20', '192.168.30.1 Gi0/0.30', '203.0.113.2 Gi0/1'], 'порты дописаны');
+await p.click('#map .nn[data-act^="fold:R1"]'); await shot(p, 'a3'); if (!await p.locator('#map .pl').count()) bad('не свернулся'); await p.click('#map .pl'); await shot(p, 'a4');
+/* другие источники порта */
+for (const [t, want] of [['sh ip route', 'Gi0/0.10'], ['sh arp', 'Gi0/0.10'], ['sh run', 'Gi0/0.10'], ['sh ip int gi0/0.10', 'Gi0/0.10']]) { await p.evaluate(() => { GAME.T.notes = {}; GAME.T.logs = {}; }); await dev(p, 'SW1'); await dev(p, 'R1'); await paste(p, t + '\n'); await p.locator('#log [data-ip^="192.168.10.1"]').first().waitFor(); await p.evaluate(() => { [...document.querySelectorAll('#log [data-ip]')].find(a => a.dataset.ip.split('/')[0] === '192.168.10.1').click(); }); await p.click('[data-act="ipto:R1"]'); const [s] = await N('R1'); if (!s || !s.endsWith(want)) bad(t, s); }
+/* чужой адрес из ARP не получает порт */
+await p.evaluate(() => { GAME.T.notes = {}; GAME.T.logs = {}; }); await dev(p, 'SW1'); await dev(p, 'R1'); await paste(p, 'sh arp\nping 192.168.10.11\n'); await p.evaluate(() => { [...document.querySelectorAll('#log [data-ip]')].find(a => a.dataset.ip === '192.168.10.11').click(); }); await p.click('[data-act="ipto:R1"]'); eq(await N('R1'), ['192.168.10.11'], 'сосед');
+/* набранное в настройке */
+await dev(p, 'SW1'); await paste(p, 'conf t\nint vlan 10\nip address 192.168.10.2 255.255.255.0\nend\n'); await p.evaluate(() => { [...document.querySelectorAll('#log [data-ip]')].find(a => a.dataset.ip === '192.168.10.2')?.click(); }); if (await p.isVisible('[data-act="ipto:SW1"]')) { await p.click('[data-act="ipto:SW1"]'); if (!/Vl/.test((await N('SW1'))[0])) bad('порт из настройки', await N('SW1')); } else bad('адрес из ввода не нажимается');
+/* шесть подынтерфейсов */
+await p.evaluate(() => { GAME.T.notes = { R1: ['192.168.10.1/24 Gi0/0.10', '192.168.20.1/24 Gi0/0.20', '192.168.30.1/24 Gi0/0.30', '192.168.40.1/24 Gi0/0.40', '192.168.50.1/24 Gi0/0.50', '203.0.113.2/30 Gi0/1'], SW1: ['192.168.10.2'], KASSA: ['192.168.10.11'], OFFICE: ['192.168.20.21'], GUEST: ['192.168.30.21'] }; GAME.T.fold = {}; }); await p.click('#tb-map'); await shot(p, 'a5');
+await p.click('[data-act=mapn]'); await shot(p, 'a6'); await p.click('[data-act="node:R1"]'); await shot(p, 'a7'); await p.selectOption('.nt select >> nth=5', 'Gi0/0'); if (!(await N('R1'))[5].endsWith('Gi0/0')) bad('порт руками', await N('R1')); await p.click('#sheet [data-act^=ndone]');
+await p.click('[data-act=noip]'); if (await p.locator('.nn').count()) bad('не скрылись'); await shot(p, 'a8'); await p.click('[data-act=noip]'); if (!await p.locator('.nn').count()) bad('не вернулись');
+/* тесная схема */
+await p.evaluate(() => { GAME.go('clients'); GAME.S.docs.c_logist = { k: 9, st: {}, t: 1 }; }); await p.evaluate(() => GAME.open('replay', 'logist', 8)); await p.waitForFunction(() => GAME.T?.cl.id === 'logist' && document.querySelector('#tick .tag'));
+await p.evaluate(() => { const o = {}; for (const d in GAME.T.net.d) o[d] = GAME.T.net.d[d].pc ? ['10.20.30.' + (Object.keys(o).length + 10)] : ['10.0.0.1/30 Gi0/0', '10.0.1.1/30 Gi0/1', '10.1.10.1/24 Gi0/2.10', '10.1.20.1/24 Gi0/2.20', '10.1.30.1/24 Gi0/2.30']; GAME.T.notes = o; }); await p.click('#tb-map'); await shot(p, 'a9'); const f = p.locator('#map .pl').first(); if (await f.count()) { await f.click(); await shot(p, 'a10'); await p.click('#map .cd'); if (await p.locator('#map .cd').count()) bad('карточка не закрылась'); }
+await stop();

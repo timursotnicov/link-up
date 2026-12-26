@@ -1,0 +1,14 @@
+/* Английская версия: экраны без кириллицы и без лишней ширины. node test/en.mjs */
+import { launch, URL0, OUT } from './env.mjs';
+const b = await launch(), seen = new Set(); let i = 0, n = 0;
+const cx = await b.newContext({ viewport: { width: 360, height: 700 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, ignoreHTTPSErrors: true }), p = await cx.newPage(); p.on('pageerror', e => { n++; console.log('JS', e.message, e.stack.split('\n')[1]); });
+await p.goto(URL0); await p.waitForSelector('#nav button');
+const look = async m => { const r = await p.evaluate(() => [[...document.body.innerText.matchAll(/[^\n]*[а-яё][^\n]*/gi)].map(x => x[0]), [...document.querySelectorAll('[aria-label],[title]')].map(e => e.getAttribute('aria-label') || '').filter(x => /[а-я]/i.test(x)), document.querySelector('#app').scrollWidth > innerWidth + 1]); for (const t of [...r[0], ...r[1]]) if (!/^Русский$/.test(t.trim()) && !seen.has(t)) { seen.add(t); n++; console.log(m, 'кириллица:', t.slice(0, 100)); } if (r[2]) { n++; console.log(m, 'шире экрана'); } };
+const shot = () => p.screenshot({ path: `${OUT}/e${i++}.png` });
+for (const h of ['clients', 'shift', 'cards', 'me', 'c-pharma']) { await p.evaluate(h => location.hash = h, h); await p.waitForTimeout(200); await look(h); await shot(); }
+const N = await p.evaluate(() => CLIENTS.map(c => [c.id, c.tasks.length]));
+for (const [c, k] of N) for (let t = 0; t < k; t++) { await p.evaluate(([c, t]) => GAME.open('replay', c, t), [c, t]); await p.waitForFunction(id => window.GAME.T?.task.id === id && document.querySelector('#tick .tag'), `${c}-${t + 1}`); await look(c + t); if (t < 3) { for (let j = 0; j < 3; j++) await p.click('[data-act=hint]'); await look(c + t + ' подсказки'); await p.click('[data-act=check]'); await look('проверка'); await p.click('#sheet [data-act=close]'); await p.click('#tb-map'); if (!t) await shot(); await look('схема'); await p.click('#tb-con'); await look('консоль'); if (!t) await shot(); await p.click('#tb-ticket'); } await p.evaluate(() => location.hash = 'clients'); await p.waitForTimeout(30); }
+await p.evaluate(() => location.hash = 'shift'); await p.click('#s-any'); await look('дежурство'); await p.click('[data-act=wild]'); await p.waitForSelector('#tick .tag'); await look('звонок'); await shot();
+for (const k of ['line', 'read', 'pairs']) { await p.evaluate(() => location.hash = 'cards'); await p.waitForSelector(`[data-act="quiz:${k}"]`); await p.click(`[data-act="quiz:${k}"]`); await p.waitForTimeout(150); await look(k); await shot(); }
+await p.evaluate(() => location.hash = 'me'); await p.waitForTimeout(150); await p.click('[data-act="lang:ru"]'); if (!/Прогресс/.test(await p.innerText('#app'))) { n++; console.log('не переключился на русский'); } await p.click('[data-act="lang:en"]'); await look('обратно');
+console.log(n ? n + ' замечаний' : 'замечаний нет', i, 'снимков'); await b.close(); process.exitCode = n ? 1 : 0;

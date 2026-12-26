@@ -1,0 +1,13 @@
+/* Режим «>», кнопка «Провода» и новые звонки в браузере. GLANG=en node test/stage0.mjs */
+import { phone, ready, dev, bad, shot, stop, paste, repair, check, tapType } from './lib.mjs';
+const p = await phone(390, 700), pr = () => p.textContent('#ln span');
+await p.evaluate(() => { window.GAME_FAST = 0; GAME.open('replay', 'coffee', 1); }); await ready(p); await dev(p, 'SW1'); if (await pr() !== 'SW1>') bad('не >', await pr()); await shot(p, 'st-user'); if ((await p.locator('.chips [data-chip]').first().textContent()).trim() !== 'enable') bad('enable не первый');
+await tapType(p, 'conf t'); if (!/Invalid/.test(await p.textContent('#log'))) bad('conf t в > прошёл'); await tapType(p, 'en'); if (await pr() !== 'SW1#') bad('enable', await pr()); await tapType(p, 'conf t'); if (!/config/.test(await pr())) bad('conf t', await pr());
+for (const l of ['enable secret Kettle9', 'end', 'disable', 'enable']) await tapType(p, l); if (await pr() !== 'Password: ') bad('пароль не спросили', await pr()); await tapType(p, 'Kettle9'); if (await pr() !== 'SW1#' || /Password: Kettle9/.test(await p.textContent('#log'))) bad('пароль', await pr()); await shot(p, 'st-pw');
+await dev(p, 'KASSA'); await p.click('.chips [data-act=wires]'); await shot(p, 'st-wires'); await p.waitForTimeout(400); await p.click('#sheet [data-act=wiresgo]'); if (await p.evaluate(() => GAME.T.vain) !== 1) bad('вызов зря не посчитан'); await shot(p, 'st-vain');
+await p.evaluate(() => { window.GAME_FAST = 1; for (const c of CLIENTS) GAME.S.docs['c_' + c.id] = { k: c.tasks.length, st: {}, t: 1 }; });
+for (const id of ['coffee-w5', 'coffee-w6', 'clinic-w9', 'clinic-w10', 'clinic-w11', 'clinic-w12']) {
+  const ok = await p.evaluate(id => { const cl = CLIENTS.find(c => c.wild.some(w => w.id === id)), w = cl.wild.find(w => w.id === id), all = cl.wild; GAME.S.docs.me = { ...GAME.S.docs.me, wild: {}, two: 0, any: 1, lvl: 0 }; const keep = CLIENTS.map(c => [c.wild, c.tasks.map(t => t.kind)]); for (const c of CLIENTS) { c.wild = c === cl ? [w] : []; for (const t of c.tasks) t.kind = 'build'; } GAME.open('wild'); return new Promise(r => setTimeout(() => { CLIENTS.forEach((c, i) => { c.wild = keep[i][0]; c.tasks.forEach((t, j) => t.kind = keep[i][1][j]); }); r(GAME.T?.list[0].id === id); }, 400)); }, id);
+  if (!ok) { bad(id, 'не открылся'); continue; } await ready(p); if (/закрыт|Ticket closed/.test(await check(p))) bad(id, 'закрылся без ремонта'); await p.click('#sheet [data-act=close]'); await shot(p, 'st-' + id); await repair(p, 'paste', id); const h = await check(p); if (!/закрыт|closed|верно|работает|Service/i.test(h)) bad(id, h, await p.textContent('#sheet')); await p.evaluate(() => 0);
+}
+await stop();

@@ -1,0 +1,14 @@
+/* node check-lessons.js: у каждого текста есть перевод, шаги уроков проходятся своими командами, команды планов и разборов консоль понимает */
+require('./engine.js'); require('./cli.js'); require('./clients/coffee.js'); require('./lessons.js');
+const S = NetSim, cl = CLIENTS[0]; let bad = 0; const B = (...a) => { bad++; console.log(...a); };
+const walk = (o, p) => { if (typeof o === 'string') { if (/[а-яё]/i.test(o) && !/\|0$/.test(p)) B(p, 'кириллица'); if (/—|–/.test(o)) B(p, 'тире', o.slice(0, 50)); return; } if (Array.isArray(o) && /[а-яё]/i.test(o[0]) && typeof o[0] === 'string' && (typeof o[1] !== 'string' || !o[1])) B(p, 'нет перевода'); if (o && typeof o === 'object') for (const k in o) walk(o[k], p + '|' + (o[k]?.id || k)); };
+walk(LESSONS, 'уроки'); walk(GUIDE, 'разборы');
+const run = (n, d, c, w) => { const s = (n.cli ||= {})[d] ||= new S.Cli(n, d); if (!s.pc && /^(show|ping|conf|tracert)/.test(c)) s.run('end'); let o = ''; for (const l of c.split('\n')) { o = s.run(l) || ''; if (/(^|\n)%(?!Portfast|Warning)|Invalid input|not recognized/.test(o) && !/^%[A-Z_]+-\d/.test(o)) B(w, d, l, o); } return o; };
+for (const L of LESSONS) {
+  const cl = L.lab ? LABS.find(c => c.id === L.lab) : CLIENTS[0], tt = s => n.test(typeof s.test === 'function' ? { f: s.test } : { c: s.test }), n = S.make(cl, L.k); S.fault(n, L.apply); S.mark(n);
+  L.steps.forEach((s, i) => { const w = L.id + ' ' + (i + 1); if (s.test && tt(s)) B(w, 'пройден заранее'); if (s.pc) { Object.assign(n.d[s.dev].pc, s.pc); n.touch(); n.S; } const o = s.c ? run(n, s.dev, s.c, w) : ''; if (s.out && !new RegExp(s.out, 'i').test(o)) B(w, 'вывод не подошёл:', o); if (s.test && !tt(s)) B(w, 'не сработало'); if (s.saved && !n.d[s.saved].saved) B(w, 'не сохранено'); if (!s.q && !s.ok) B(w, 'нет объяснения'); });
+  for (const t of S.checks(cl, L.k)) if (!n.test(t)) B(L.id, 'сеть после урока сломана:', t.n);
+}
+cl.tasks.forEach((t, k) => { const g = GUIDE[t.id]; if (!g) return B(t.id, 'нет разбора'); if (!LESSONS.some(l => l.id === g.les)) B(t.id, 'урок', g.les); const n = S.make(cl, k); S.fault(n, t.apply); S.mark(n); for (const p of g.plan) if (p.c) run(n, p.dev, p.c, t.id + ' план'); for (const h of g.how) if (h[2]) run(n, h[1], h[2], t.id + ' разбор'); if (t.fix.KASSA) { Object.assign(n.d.KASSA.pc, t.fix.KASSA); n.touch(); } for (const x of S.checks(cl, k)) if (!n.test(x)) B(t.id, 'по разбору не чинится:', x.n); });
+console.log('ошибок:', bad); process.exitCode = bad ? 1 : 0;
+

@@ -1,0 +1,19 @@
+{
+  "name": "link-up",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Link Up: network troubleshooting trainer, plain HTML and JS, no build step",
+  "scripts": {
+    "start": "http-server . -p 8123 -c-1 -a 127.0.0.1",
+    "test": "node test/run.mjs fast",
+    "test:ui": "node test/run.mjs ui",
+    "test:all": "node test/run.mjs all"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "http-server": "^14.1.1",
+    "playwright": "^1.66.1"
+  }
+}

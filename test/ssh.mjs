@@ -1,0 +1,26 @@
+/* Сессия SSH в браузере: телефон и окно 1190x770 с четырьмя кнопками. GLANG=en node test/ssh.mjs */
+import { phone, ready, bad, shot, stop, dev, paste, tapType } from './lib.mjs';
+const must = (n, v, x = '') => { if (!v) bad(n, JSON.stringify(x)); };
+for (const [w, h, touch] of [[390, 700, true], [1190, 770, false]]) {
+  const p = await phone(w, h, touch), ev = (f, a) => p.evaluate(f, a), pr = () => p.textContent('#ln span'), T = w + '', ty = async t => { if (touch) return tapType(p, t); await p.keyboard.type(t); await p.keyboard.press('Enter'); };
+  await ev(() => GAME.open('replay', 'coffee', 1)); await ready(p);
+  const [sw, pc, ip, x] = await ev(() => { const N = GAME.T.net, c = d => new NetSim.Cli(N, d), ip = N.S.l3.R1.find(f => f.ip && /\./.test(f.n))?.ip || N.S.l3.R1.find(f => f.ip).ip; for (const l of ['conf t', 'ip domain-name a.test', 'crypto key generate rsa modulus 2048', 'username admin privilege 15 secret pw1', 'line vty 0 4', 'login local', 'transport input ssh', 'end']) for (let q = c.a ||= c('R1'), i = 0; i < 1; i++) q.run(l); const pc = Object.keys(N.d).find(d => N.d[d].t === 'p' && !N.d[d].lock && N.talk(d, ip, { proto: 'tcp', port: 22 }).ok); return ['SW1', pc, ip, N.talk(pc || 'R1', ip, { proto: 'tcp', port: 22 }).st]; });
+  must(T + ' есть откуда зайти', pc, [ip, x]); await ev(() => { window.GAME_FAST = 0; }); await dev(p, pc);
+  await paste(p, `ssh -l admin ${ip}\n`); must(T + ' пароль', /password: $/.test(await pr()), await pr()); await ty('pw1'); must(T + ' R1#', await pr() === 'R1#', await pr()); must(T + ' пароля не видно', !/pw1/.test(await p.textContent('#log')));
+  if (touch) await ty('sh ip int br'); else { await ty('show ip interface brief'); await p.keyboard.type('show ?'); await p.waitForTimeout(100); must(T + ' More на сессии', await pr() === '--More--', await pr()); await shot(p, 'ssh-more'); await p.keyboard.press('q'); await p.keyboard.press('Control+u'); await p.keyboard.type('sh run'); await p.keyboard.press('ArrowUp'); must('история', /brief/.test(await p.textContent('#ln')), await p.textContent('#ln')); await p.keyboard.press('Control+u'); }
+  must(T + ' адреса нажимаются', await p.locator('#log a[data-ip]').count() > 0); await shot(p, 'ssh-' + w);
+  if (!touch) { await ev(() => { document.querySelector('#tty').dispatchEvent(new KeyboardEvent('keydown', { key: 'ы', code: 'KeyS', bubbles: true, cancelable: true })); }); await p.waitForTimeout(50); must('метка раскладки', await p.isVisible('.ru')); await p.keyboard.press('Backspace'); await p.keyboard.press('Control+u'); }
+  /* другая вкладка сессию не трогает */
+  await dev(p, 'SW1'); await dev(p, pc); must(T + ' сессия жива', await pr() === 'R1#', await pr());
+  if (touch) { await ty('conf t'); await ty('ho x'); await ty('end'); } else await paste(p, 'conf t\nhostname x\nend\n'); must(T + ' имя сменилось', await pr() === 'x#', await pr()); if (!touch) must('несохранённое помечено', await p.locator('.devs [data-act="dev:R1"].uns').count() === 1);
+  await paste(p, 'exit\n'); must(T + ' вышли', /^C:|[%$] $/.test(await pr()) && /closed by foreign host/.test(await p.textContent('#log')), await pr());
+  /* сам себе перекрыл путь: остаток вставки пропадает, вкладка роутера работает */
+  await paste(p, `ssh admin@${ip}\n`); await ty('pw1'); await paste(p, 'conf t\nip access-list extended zz\ndeny ip any any\nexit\nint gi0/0.10\nip access-group zz in\nint gi0/0.20\nip access-group zz in\nint gi0/0.30\nip access-group zz in\nint gi0/0\nip access-group zz in\nint gi0/1\ndescription after\nend\n'); const lg = await p.textContent('#log'); must(T + ' замерла', /timed out/.test(lg) && !/not recognized/.test(lg), lg.slice(-700)); await shot(p, 'ssh-cut-' + w);
+  await dev(p, 'R1'); await paste(p, 'en\nsh access-l\n'); must(T + ' с кабеля', /zz/.test(await p.textContent('#log')));
+  if (!touch) { /* четыре кнопки и метка EN: ничего не наезжает */
+    await ev(() => GAME.open('replay', 'dc', 0)); await ready(p); const pcs = await ev(() => Object.keys(GAME.T.net.d).filter(d => GAME.T.net.d[d].pc && !GAME.T.net.d[d].lock)); await dev(p, pcs[0]);
+    for (const W of [1190, 1000, 1440]) { await p.setViewportSize({ width: W, height: 770 }); await p.waitForTimeout(400); await ev(() => document.querySelector('#tty').dispatchEvent(new KeyboardEvent('keydown', { key: 'ы', code: 'KeyS', bubbles: true, cancelable: true }))); await p.keyboard.press('Backspace'); await p.waitForTimeout(50); must('четыре кнопки', await p.locator('.chips button').count() === 4 && await p.isVisible('.ru')); const o = await ev(() => { const L = [...document.querySelector('.chips>div').children].map(e => [e.textContent, e.getBoundingClientRect(), e.scrollWidth - e.clientWidth]), o = []; L.forEach((a, i) => { if (a[1].right > document.querySelector('.chips').getBoundingClientRect().right + 1) o.push(a[0] + ' за краем'); if (L[i + 1] && a[1].right > L[i + 1][1].left + .5) o.push(a[0] + ' под ' + L[i + 1][0]); }); const D = document.querySelector('.devs').getBoundingClientRect(); for (const b of document.querySelectorAll('.devs button')) if (b.getBoundingClientRect().right > D.right - 55) o.push(b.textContent + ' под круглой кнопкой'); return o; }); must('ряд кнопок ' + W, !o.length, o); await shot(p, 'ssh-bar-' + W); }
+  }
+  await p.context().close();
+}
+await stop();

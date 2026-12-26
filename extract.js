@@ -1,0 +1,6 @@
+/* node extract.js: все русские строки контента в en/src/*.json как {путь: текст}; node extract.js check: полнота перевода */
+const fs = require('fs'); require('./engine.js'); require('./cli.js'); for (const f of fs.readdirSync('./clients')) if (f.endsWith('.js')) require('./clients/' + f); require('./cards.js');
+const walk = (o, p, r) => { if (typeof o === 'string') { if (/[а-яё]/i.test(o)) r[p] = o; } else if (o && typeof o === 'object') for (const k in o) walk(o[k], p ? p + '|' + (o[k]?.id || k) : (o[k]?.id || k), r); return r; };
+fs.mkdirSync('en/src', { recursive: true }); const set = { ...Object.fromEntries(CLIENTS.map(c => [c.id, walk(c, '', {})])), cards: walk(CARDS, '', {}) }; let bad = 0;
+if (process.argv[2] !== 'check') for (const k in set) { fs.writeFileSync(`en/src/${k}.json`, JSON.stringify(set[k], null, 1)); console.log(k, Object.keys(set[k]).length, JSON.stringify(set[k]).length); }
+else { globalThis.EN = {}; for (const k in set) { if (!fs.existsSync(`en/${k}.js`)) { console.log(k, 'нет файла'); bad++; continue; } require(`./en/${k}.js`); for (const p in set[k]) { const v = EN[k][p]; if (!v || /[а-яё]/i.test(v)) { bad++; console.log(k, p, v ? 'кириллица' : 'нет перевода'); } } for (const p in EN[k]) if (!(p in set[k])) { bad++; console.log(k, 'лишний путь', p); } } console.log('ошибок:', bad); process.exitCode = bad ? 1 : 0; }

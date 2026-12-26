@@ -1,0 +1,10 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Проверка art.js</title>
+<style>body{margin:0;background:#0c3b3f;color:#f4efe2;font:600 13px system-ui,sans-serif}h2{font-size:13px;margin:12px 12px 6px}section>svg{display:block;width:100%}.g{display:flex;flex-wrap:wrap;gap:12px;padding:0 12px}.g>div{text-align:center;font-size:11px}</style>
+<body><script src="art.js"></script><script>
+const add=(id,h)=>document.body.insertAdjacentHTML('beforeend',`<section id="${id}">${h}</section>`)
+add('hero',ART.hero())
+for(const c of ['coffee','clinic','logist','pharma','dc','other'])for(const k of [0,5,10])add(c+k,ART.scene(c,Array.from({length:10},(_,i)=>i<k),c+k))
+add('dev','<h2>Железо 1x и 2x</h2><svg viewBox="0 0 390 300">'+['','ok','bad','off'].map((s,j)=>[...'rsmpvnx'].map((t,i)=>`<g transform="translate(${30+i*55} ${26+j*46})">${ART.dev(t,s)}</g>`).join('')).join('')+'<g transform="translate(0 215)">'+[...'rsmp'].map((t,i)=>`<g transform="translate(${52+i*96} 30) scale(2)">${ART.dev(t,'ok')}</g>`).join('')+'</g></svg><svg viewBox="0 0 390 90">'+[...'vnx'].map((t,i)=>`<g transform="translate(${52+i*96} 42) scale(2)">${ART.dev(t,'bad')}</g>`).join('')+'</svg>')
+add('rank','<h2>Нашивки</h2><div class="g">'+[0,1,2,3,4,5,6].map(i=>`<div style="width:80px">${ART.rank(i)}</div>`).join('')+[0,1,2,3,4,5,6].map(i=>`<div style="width:36px">${ART.rank(i)}</div>`).join('')+'</div>')
+add('mark','<h2>Иконки</h2><div class="g">'+'back check hint map term cards shift clients me lock star starOff save reset send tab up del close adapter fire'.split(' ').map(n=>`<div style="width:48px"><div style="width:32px;margin:auto">${ART.mark(n)}</div>${n}</div>`).join('')+'</div>')
+</script></body></html>
