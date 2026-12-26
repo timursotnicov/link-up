@@ -105,4 +105,174 @@ const s7 = (o = {}) => mk({
   const x = ring({}), C = globalThis.CAP, was = C.pasting, set = () => x.g('R1', 'conf t; router ospf 1; router-id 9.9.9.9; end'); set(); C.pasting = () => 1; x.g('R1', 'clear ip ospf process; no'); ok('вставка с no', !x.t('rid', 'R1', '9.9.9.9')); const o = x.g('R1', 'clear ip ospf process'); ok('вставка отвечает сама', /\[no\]: yes$/.test(o) && x.t('rid', 'R1', '9.9.9.9'), o); ok('yes следом не команда', x.g('R1', 'yes') === ''); C.pasting = was;
   const c = new S.Cli(x.net, 'R1'); c.run('clear ipv6 ospf process'); ok('clear ipv6 спрашивает', /OSPF processes\? \[no\]: $/.test(c.prompt())); c.run(''); ok('Enter это no', c.prompt().endsWith('#'));
 }
+/* ---------- Волна 1 аудита: регрессии ---------- */
+{
+  /* #1: static route с AD 255 не устанавливается, а с AD 254 работает */
+  const x = mk({
+    R1: { t: 'r', cfg: I('Gi0/0', '10.0.12.1 255.255.255.252') + 'ip route 0.0.0.0 0.0.0.0 10.0.12.2 255\n' },
+    R2: { t: 'r', cfg: I('Gi0/0', '10.0.12.2 255.255.255.252') + I('Loopback0', '8.8.8.8 255.255.255.255') + 'ip route 10.0.12.0 255.255.255.252 10.0.12.1\n' }
+  }, [['R1', 'Gi0/0', 'R2', 'Gi0/0']]);
+  ok('#1 AD 255 не в таблице и не маршрутизирует', !/\[255\//.test(x.g('R1', 'show ip route')) && !x.t('ping', 'R1', '8.8.8.8'));
+  x.g('R1', 'conf t; ip route 0.0.0.0 0.0.0.0 10.0.12.2 254; end');
+  ok('#1 AD 254 работает', /\[254\/0\]/.test(x.g('R1', 'show ip route')) && x.t('ping', 'R1', '8.8.8.8'));
+  require('../clients/clinic.js');
+  const cc = CLIENTS.find(c => c.id === 'clinic'), i8 = cc.tasks.findIndex(t => t.id === 'clinic-8'), t8 = cc.tasks[i8];
+  const runC8 = cfg => { const n = S.make(cc, i8); S.fault(n, t8.apply); for (const [d, v] of Object.entries({ ...t8.fix, ...cfg })) { const q = new S.Cli(n, d); q.priv = 1; for (const l of ['conf t', ...v.split('\n'), 'end']) q.run(l.trim()); } return S.checks(cc, i8).every(k => n.test(k)); };
+  const dr = Object.entries(t8.fix).find(([, v]) => /ip route 10\.20\.40\.0/.test(v));
+  ok('#1 clinic-8 маршрут найден', !!dr);
+  if (dr) {
+    ok('#1 clinic-8 с AD 255 не засчитывается', !runC8({ [dr[0]]: dr[1].replace(/ip route 10\.20\.40\.0 255\.255\.255\.0 (\S+)/, 'ip route 10.20.40.0 255.255.255.0 $1 255') }));
+    ok('#1 clinic-8 с AD 254 засчитывается', runC8({ [dr[0]]: dr[1].replace(/ip route 10\.20\.40\.0 255\.255\.255\.0 (\S+)/, 'ip route 10.20.40.0 255.255.255.0 $1 254') }));
+  }
+}
+{
+  /* #5: NAT требует совпадения source IP ответа с dst запроса */
+  require('../clients/logist.js');
+  const cl = CLIENTS.find(c => c.id === 'logist'), i4 = cl.tasks.findIndex(t => t.id === 'logist-4'), t4 = cl.tasks[i4];
+  const n = S.make(cl, i4); S.fault(n, t4.apply);
+  for (const [d, v] of Object.entries(t4.fix)) { if (typeof v !== 'string') continue; const q = new S.Cli(n, d); q.priv = 1; for (const l of ['conf t', ...v.split('\n'), 'end']) q.run(l.trim()); }
+  ok('#5 logist-4 с эталоном проходит', S.checks(cl, i4).every(k => n.test(k)));
+  const r1 = new S.Cli(n, 'R1'); r1.priv = 1; for (const l of ['conf t', 'interface GigabitEthernet0/1', 'no ip nat inside', 'end']) r1.run(l);
+  ok('#5 logist-4 без ip nat inside падает', !S.checks(cl, i4).every(k => n.test(k)));
+  /* проброс порта TCP 80 -> 8080 работает, несовпадение source port отвергается */
+  const pf = mk({
+    EXT: { t: 'p', pc: { ip: '203.0.113.10', len: 24, gw: '203.0.113.1' } },
+    R1: { t: 'r', cfg: I('Gi0/0', '203.0.113.1' + M24, ' ip nat outside\n') + I('Gi0/1', '10.0.1.1' + M24, ' ip nat inside\n') + 'ip nat inside source static tcp 10.0.1.20 8080 203.0.113.1 80\n' },
+    SRV: { t: 'v', pc: { ip: '10.0.1.20', len: 24, gw: '10.0.1.1' } }
+  }, [['EXT', '', 'R1', 'Gi0/0'], ['R1', 'Gi0/1', 'SRV', '']], { svc: { SRV: [8080] } });
+  ok('#5 static PAT 80->8080 проходит', pf.net.talk('EXT', '203.0.113.1', { proto: 'tcp', port: 80 }).ok);
+  pf.g('R1', 'conf t; int gi0/1; no ip nat inside; end');
+  ok('#5 static PAT без ip nat inside отвергается', !pf.net.talk('EXT', '203.0.113.1', { proto: 'tcp', port: 80 }).ok);
+}
+{
+  /* #6 & #31: HSRP и VRRP без IP в подсети VIP остаются в Init */
+  const x = mk({
+    R1: { t: 'r', cfg: 'interface Gi0/0\n standby 1 ip 10.0.1.254\n standby 1 priority 110\n vrrp 1 ip 10.0.1.253\n vrrp 1 priority 110\n' },
+    R2: { t: 'r', cfg: I('Gi0/0', '10.0.1.2 255.255.255.0', ' standby 1 ip 10.0.1.254\n vrrp 1 ip 10.0.1.253\n') }
+  }, [['R1', 'Gi0/0', 'R2', 'Gi0/0']]);
+  ok('#6 HSRP без IP остаётся Init', /Init/.test(x.g('R1', 'show standby brief')) && /Active/.test(x.g('R2', 'show standby brief')));
+  ok('#31 VRRP без IP остаётся Init', /Init/.test(x.g('R1', 'show vrrp brief')) && /Master/.test(x.g('R2', 'show vrrp brief')));
+  x.g('R1', 'conf t; int gi0/0; ip address 10.0.99.1 255.255.255.0; end');
+  ok('#6/#31 HSRP и VRRP с чужой подсетью остаются Init', /Init/.test(x.g('R1', 'show standby brief')) && /Init/.test(x.g('R1', 'show vrrp brief')));
+  require('../clients/dc.js');
+  const dc = CLIENTS.find(c => c.id === 'dc'), i8 = dc.tasks.findIndex(t => t.id === 'dc-8'), t8 = dc.tasks[i8];
+  const n = S.make(dc, i8); S.fault(n, t8.apply);
+  for (const [d, v] of Object.entries({ ...t8.fix, DSW1: t8.fix.DSW1.replace(/ip address 203\.0\.113\.130 255\.255\.255\.224\n?/, '') })) { if (typeof v !== 'string') continue; const q = new S.Cli(n, d); q.priv = 1; for (const l of ['conf t', ...v.split('\n'), 'end']) q.run(l.trim()); }
+  ok('#6 dc-8 без IP на DSW1 Vlan30 падает', !n.test({ c: ['hsrp', 'DSW1', 30] }));
+}
+{
+  /* #23: транзитный ip mtu + IPv4 PMTUD (в том числе за NAT) + adjust-mss + Tunnel/FlexVPN MTU */
+  const x = mk({
+    PC1: { t: 'p', pc: { ip: '10.0.1.10', len: 24, gw: '10.0.1.1' } },
+    R1: { t: 'r', cfg: I('Gi0/0', '10.0.1.1' + M24, ' ip nat inside\n') + I('Gi0/1', '203.0.113.1 255.255.255.252', ' ip nat outside\n') + 'ip nat inside source list 1 interface Gi0/1 overload\naccess-list 1 permit 10.0.1.0 0.0.0.255\nip route 0.0.0.0 0.0.0.0 203.0.113.2\n' },
+    R2: { t: 'r', cfg: I('Gi0/0', '203.0.113.2 255.255.255.252', ' ip mtu 1400\n') + I('Gi0/1', '198.51.100.1' + M24, ' ip mtu 1400\n') },
+    SRV: { t: 'v', pc: { ip: '198.51.100.10', len: 24, gw: '198.51.100.1' } }
+  }, [['PC1', '', 'R1', 'Gi0/0'], ['R1', 'Gi0/1', 'R2', 'Gi0/0'], ['R2', 'Gi0/1', 'SRV', '']], { svc: { SRV: [443] } });
+  ok('#23 транзитный ping -f > ip mtu падает', /fragmented but DF set/.test(x.g('PC1', 'ping 198.51.100.10 -l 1450 -f')));
+  ok('#23 web за NAT проходит по PMTUD', x.net.web('PC1', '198.51.100.10', 443).ok);
+  x.g('R2', 'conf t; int gi0/0; no ip unreachables; end');
+  ok('#23 без ICMP unreachable web падает (big)', x.net.web('PC1', '198.51.100.10', 443).st === 'big');
+  x.g('R1', 'conf t; int gi0/1; ip tcp adjust-mss 1360; end');
+  ok('#23 adjust-mss чинит web', x.net.web('PC1', '198.51.100.10', 443).ok);
+  /* tunnel path-mtu-discovery не обходит проверку pharma-6 */
+  require('../clients/pharma.js');
+  const ph = CLIENTS.find(c => c.id === 'pharma'), i6 = ph.tasks.findIndex(t => t.id === 'pharma-6');
+  const np = S.make(ph, i6); S.fault(np, ph.tasks[i6].apply);
+  const ap1 = new S.Cli(np, 'AP1'); ap1.priv = 1; for (const l of ['conf t', 'interface Tunnel1', 'tunnel path-mtu-discovery', 'end']) ap1.run(l);
+  ok('#23 tunnel path-mtu-discovery не обходит pharma-6', !np.web('K1', '10.10.0.10', 443).ok);
+  /* FlexVPN Virtual-Access ip mtu */
+  const fv = mk({
+    LAP: { t: 'p', pc: { ip: '203.0.113.10', len: 24, gw: '203.0.113.1', vpn: { on: 1, host: '203.0.113.1', user: 'u', pass: 'p' } } },
+    R1: { t: 'r', cfg: 'aaa new-model\naaa authentication login VPN local\nusername u secret p\nip local pool VP 10.99.0.10 10.99.0.20\ncrypto ikev2 authorization policy VA\n pool VP\ncrypto ikev2 profile VP\n aaa authentication anyconnect-eap VPN\n aaa authorization group anyconnect-eap list default VA\n virtual-template 1\ncrypto ipsec profile VS\n set ikev2-profile VP\n' + I('Loopback0', '10.255.0.1 255.255.255.255') + 'interface Virtual-Template1\n ip unnumbered Loopback0\n ip mtu 1300\n tunnel mode ipsec ipv4\n tunnel protection ipsec profile VS\n' + I('Gi0/0', '203.0.113.1' + M24) + I('Gi0/1', '10.2.0.1' + M24) },
+    SRV: { t: 'v', pc: { ip: '10.2.0.10', len: 24, gw: '10.2.0.1' } }
+  }, [['LAP', '', 'R1', 'Gi0/0'], ['R1', 'Gi0/1', 'SRV', '']], { svc: { SRV: [443] } });
+  ok('#23 FlexVPN ip mtu 1300 режет ping -f и web', /fragmented but DF set/.test(fv.g('LAP', 'ping 10.2.0.10 -l 1450 -f')) && fv.net.web('LAP', '10.2.0.10', 443).st === 'big');
+}
+{
+  /* #28: односторонний IPsec PFS срывает Phase 2 (VTI и crypto map + show crypto) */
+  const pol = 'crypto isakmp policy 10\n encr aes 256\n hash sha256\n authentication pre-share\n group 14\ncrypto ipsec transform-set TS esp-aes 256 esp-sha256-hmac\n mode tunnel\n';
+  const x = mk({
+    R1: { t: 'r', cfg: pol + 'crypto isakmp key S address 10.0.12.2\ncrypto ipsec profile VPN\n set transform-set TS\n set pfs group14\n' + I('Gi0/0', '10.0.12.1 255.255.255.252') + 'interface Tunnel0\n ip address 172.16.0.1 255.255.255.252\n tunnel source Gi0/0\n tunnel destination 10.0.12.2\n tunnel protection ipsec profile VPN\n' },
+    R2: { t: 'r', cfg: pol + 'crypto isakmp key S address 10.0.12.1\ncrypto ipsec profile VPN\n set transform-set TS\n' + I('Gi0/0', '10.0.12.2 255.255.255.252') + 'interface Tunnel0\n ip address 172.16.0.2 255.255.255.252\n tunnel source Gi0/0\n tunnel destination 10.0.12.1\n tunnel protection ipsec profile VPN\n' }
+  }, [['R1', 'Gi0/0', 'R2', 'Gi0/0']]);
+  const s = x.net.tunSa(x.net.iface('R1', 'Tunnel0'), 0);
+  ok('#28 односторонний PFS не поднимает Phase 2', !s.p2 && s.pfs === 1 && !x.t('ping', 'R1', '172.16.0.2'));
+  x.g('R2', 'conf t; crypto ipsec profile VPN; set pfs group14; end');
+  ok('#28 двусторонний PFS поднимает Phase 2', x.net.tunSa(x.net.iface('R1', 'Tunnel0'), 0).p2 && x.t('ping', 'R1', '172.16.0.2'));
+  const cm = mk({
+    PC1: { t: 'p', pc: { ip: '10.1.0.10', len: 24, gw: '10.1.0.1' } },
+    R1: { t: 'r', cfg: pol + 'crypto isakmp key S address 10.0.12.2\nip access-list extended CRY\n permit ip 10.1.0.0 0.0.0.255 10.2.0.0 0.0.0.255\ncrypto map CM 10 ipsec-isakmp\n set peer 10.0.12.2\n set transform-set TS\n set pfs group14\n match address CRY\n' + I('Gi0/0', '10.1.0.1' + M24) + I('Gi0/1', '10.0.12.1 255.255.255.252', ' crypto map CM\n') + 'ip route 10.2.0.0 255.255.255.0 10.0.12.2\n' },
+    R2: { t: 'r', cfg: pol + 'crypto isakmp key S address 10.0.12.1\nip access-list extended CRY\n permit ip 10.2.0.0 0.0.0.255 10.1.0.0 0.0.0.255\ncrypto map CM 10 ipsec-isakmp\n set peer 10.0.12.1\n set transform-set TS\n set pfs group14\n match address CRY\n' + I('Gi0/0', '10.0.12.2 255.255.255.252', ' crypto map CM\n') + I('Gi0/1', '10.2.0.1' + M24) + 'ip route 10.1.0.0 255.255.255.0 10.0.12.1\n' },
+    PC2: { t: 'p', pc: { ip: '10.2.0.10', len: 24, gw: '10.2.0.1' } }
+  }, [['PC1', '', 'R1', 'Gi0/0'], ['R1', 'Gi0/1', 'R2', 'Gi0/0'], ['R2', 'Gi0/1', 'PC2', '']]);
+  ok('#28 crypto map с одинаковым PFS показывает UP-ACTIVE', /UP-ACTIVE/.test(cm.g('R1', 'show crypto session')) && !/spi: 0x0/.test(cm.g('R1', 'show crypto ipsec sa')));
+  cm.g('R2', 'conf t; crypto map CM 10 ipsec-isakmp; no set pfs; end');
+  ok('#28 crypto map с односторонним PFS не UP-ACTIVE', !/UP-ACTIVE/.test(cm.g('R1', 'show crypto session')) && !cm.t('enc', 'R1'));
+}
+{
+  /* #29: строка deny в Crypto Map ACL (и deny перед permit) не проходит как proxy-ID */
+  const pol = 'crypto isakmp policy 10\n encr aes\n hash sha\n authentication pre-share\n group 14\ncrypto ipsec transform-set TS esp-aes esp-sha-hmac\n';
+  const x = mk({
+    PC1: { t: 'p', pc: { ip: '10.1.0.10', len: 24, gw: '10.1.0.1' } },
+    R1: { t: 'r', cfg: pol + 'crypto isakmp key S address 10.0.12.2\nip access-list extended CRY\n permit ip 10.1.0.0 0.0.0.255 10.2.0.0 0.0.0.255\ncrypto map CM 10 ipsec-isakmp\n set peer 10.0.12.2\n set transform-set TS\n match address CRY\n' + I('Gi0/0', '10.1.0.1' + M24) + I('Gi0/1', '10.0.12.1 255.255.255.252', ' crypto map CM\n') + 'ip route 10.2.0.0 255.255.255.0 10.0.12.2\n' },
+    R2: { t: 'r', cfg: pol + 'crypto isakmp key S address 10.0.12.1\nip access-list extended CRY\n deny ip 10.2.0.0 0.0.0.255 10.1.0.0 0.0.0.255\ncrypto map CM 10 ipsec-isakmp\n set peer 10.0.12.1\n set transform-set TS\n match address CRY\n' + I('Gi0/0', '10.0.12.2 255.255.255.252', ' crypto map CM\n') + I('Gi0/1', '10.2.0.1' + M24) + 'ip route 10.1.0.0 255.255.255.0 10.0.12.1\n' },
+    PC2: { t: 'p', pc: { ip: '10.2.0.10', len: 24, gw: '10.2.0.1' } }
+  }, [['PC1', '', 'R1', 'Gi0/0'], ['R1', 'Gi0/1', 'R2', 'Gi0/0'], ['R2', 'Gi0/1', 'PC2', '']]);
+  ok('#29 deny в crypto ACL отклоняет proxy-ID', !x.t('enc', 'R1') && !x.t('enc', 'R2'));
+  x.g('R2', 'conf t; ip access-list extended CRY; permit ip 10.2.0.0 0.0.0.255 10.1.0.0 0.0.0.255; end');
+  ok('#29 deny перед permit в crypto ACL всё ещё отклоняет proxy-ID', !x.t('enc', 'R1'));
+}
+{
+  /* #2: несколько независимых OSPF Process ID, save/make ridOld, clear, show isolation */
+  const x = mk({
+    R1: { t: 'r', cfg: I('Gi0/0', '10.0.12.1 255.255.255.252', ' ip ospf 2 area 0\n') + I('Gi0/1', '10.0.13.1 255.255.255.252', ' ip ospf 1 area 0\n') + 'router ospf 1\n router-id 1.1.1.1\n' },
+    R2: { t: 'r', cfg: I('Gi0/0', '10.0.12.2 255.255.255.252', ' ip ospf 5 area 0\n') + I('Loopback0', '10.2.2.2 255.255.255.255', ' ip ospf 5 area 0\n') + 'router ospf 5\n router-id 2.2.2.2\n' },
+    R3: { t: 'r', cfg: I('Gi0/0', '10.0.13.2 255.255.255.252', ' ip ospf 1 area 0\n') + I('Loopback0', '10.3.3.3 255.255.255.255', ' ip ospf 1 area 0\n') + 'router ospf 1\n router-id 3.3.3.3\n' }
+  }, [['R1', 'Gi0/0', 'R2', 'Gi0/0'], ['R1', 'Gi0/1', 'R3', 'Gi0/0']]);
+  const br = x.g('R1', 'show ip ospf interface brief'), db = x.g('R1', 'show ip ospf database'), pr = x.g('R1', 'show ip protocols'), os = x.g('R1', 'show ip ospf'), rs = x.g('R1', 'show ip route summary');
+  ok('#2 ip ospf 2 создаёт процесс 2 и показывает PID 2', /Gi0\/0 +2 +0 /.test(br) && /Gi0\/1 +1 +0 /.test(br), br);
+  const db2 = db.split('Process ID 2')[1]?.split('Process ID 1')[0] || '';
+  ok('#2 database/protocols/ospf/summary разделяют процессы', /Process ID 1/.test(db) && /Process ID 2/.test(db) && /ospf 1/.test(pr) && /ospf 2/.test(pr) && /ospf 1/.test(rs) && /ospf 2/.test(rs) && os.split('Routing Process "ospf 2"')[1] && !/3\.3\.3\.3/.test(db2), db);
+  ok('#2 два процесса OSPF не смешивают маршруты', !x.t('ping', 'R2', '10.3.3.3') && !x.t('ping', 'R3', '10.2.2.2') && x.t('ospf', 'R1', 'R2') && x.t('ospf', 'R1', 'R3'));
+  ok('#2 clear ip ospf <id> проверяет существующий процесс', /No router process 99/.test(x.g('R1', 'clear ip ospf 99 process')));
+  /* save/make сохраняет ridOld отдельно для каждого процесса */
+  x.g('R1', 'conf t; router ospf 2; router-id 9.9.9.9; end');
+  const y = x.copy();
+  ok('#2 save/make сохраняет ridOld только для PID 2', y.net.rid('R1', 4, y.net.sec('R1', 'router ospf 1')) === '1.1.1.1' && y.net.rid('R1', 4, y.net.sec('R1', 'router ospf 2')) !== '9.9.9.9');
+  y.g('R1', 'clear ip ospf 2 process; yes');
+  ok('#2 clear ip ospf 2 process применяет новый RID', y.net.rid('R1', 4, y.net.sec('R1', 'router ospf 2')) === '9.9.9.9');
+  /* удаление и пересоздание router ospf 2 очищает старый ridOld */
+  const adj = x.g('R1', 'conf t; no router ospf 2');
+  ok('#2 ADJCHG логирует Process 2', /Process 2, Nbr 2\.2\.2\.2 on GigabitEthernet0\/0/.test(adj), adj);
+  x.g('R1', 'end');
+  x.g('R1', 'conf t; int gi0/0; shutdown; router ospf 2; router-id 8.8.8.8; int gi0/0; no shutdown; end');
+  ok('#2 no router ospf 2 сбрасывает ridOld', x.net.rid('R1', 4, x.net.sec('R1', 'router ospf 2')) === '8.8.8.8');
+  /* прямое удаление router ospf 2 в памяти без пересоздания не отдаёт интерфейс в PID 1 */
+  x.net.d.R1.s = x.net.d.R1.s.filter(s => s.h !== 'router ospf 2'); x.net.touch(); x.net.S;
+  ok('#2 без секции router ospf 2 интерфейс не попадает в PID 1', !x.net.oifs.R1.some(i => i.f.n === 'GigabitEthernet0/0'));
+}
+{
+  /* #7: правило магистрали Area 0 в Multi-Area OSPF (маршруты, LSDB, ABR sk) */
+  const broken = mk({
+    R1: { t: 'r', cfg: I('Gi0/0', '10.0.12.1 255.255.255.252') + I('Loopback0', '10.1.1.1 255.255.255.255') + 'router ospf 1\n network 10.0.12.0 0.0.0.3 area 1\n network 10.1.1.1 0.0.0.0 area 1\n' },
+    R2: { t: 'r', cfg: I('Gi0/0', '10.0.12.2 255.255.255.252') + I('Gi0/1', '10.0.23.1 255.255.255.252') + 'router ospf 1\n network 10.0.12.0 0.0.0.3 area 1\n network 10.0.23.0 0.0.0.3 area 2\n' },
+    R3: { t: 'r', cfg: I('Gi0/0', '10.0.23.2 255.255.255.252') + I('Loopback0', '10.3.3.3 255.255.255.255') + 'router ospf 1\n network 10.0.23.0 0.0.0.3 area 2\n network 10.3.3.3 0.0.0.0 area 2\n' }
+  }, [['R1', 'Gi0/0', 'R2', 'Gi0/0'], ['R2', 'Gi0/1', 'R3', 'Gi0/0']]);
+  const bdb = broken.g('R1', 'show ip ospf database');
+  ok('#7 межзонные маршруты и LSDB без Area 0 не появляются', broken.t('ospf', 'R1', 'R2') && broken.t('ospf', 'R2', 'R3') && !/10\.3\.3\.3/.test(broken.g('R1', 'show ip route')) && !broken.t('ping', 'R1', '10.3.3.3') && !/Summary Net Link States/.test(bdb), bdb);
+  const good = mk({
+    R1: { t: 'r', cfg: I('Gi0/0', '10.0.12.1 255.255.255.252') + I('Loopback0', '10.1.1.1 255.255.255.255') + 'router ospf 1\n network 10.0.12.0 0.0.0.3 area 1\n network 10.1.1.1 0.0.0.0 area 1\n' },
+    R2: { t: 'r', cfg: I('Gi0/0', '10.0.12.2 255.255.255.252') + I('Gi0/1', '10.0.23.1 255.255.255.252') + 'router ospf 1\n network 10.0.12.0 0.0.0.3 area 1\n network 10.0.23.0 0.0.0.3 area 0\n' },
+    R3: { t: 'r', cfg: I('Gi0/0', '10.0.23.2 255.255.255.252') + I('Gi0/1', '10.0.34.1 255.255.255.252') + 'router ospf 1\n network 10.0.23.0 0.0.0.3 area 0\n network 10.0.34.0 0.0.0.3 area 2\n' },
+    R4: { t: 'r', cfg: I('Gi0/0', '10.0.34.2 255.255.255.252') + I('Loopback0', '10.4.4.4 255.255.255.255') + 'router ospf 1\n network 10.0.34.0 0.0.0.3 area 2\n network 10.4.4.4 0.0.0.0 area 2\n' }
+  }, [['R1', 'Gi0/0', 'R2', 'Gi0/0'], ['R2', 'Gi0/1', 'R3', 'Gi0/0'], ['R3', 'Gi0/1', 'R4', 'Gi0/0']]);
+  ok('#7 межзонные маршруты через Area 0 работают как O IA', /O IA +10\.4\.4\.4\/32/.test(good.g('R1', 'show ip route')) && good.t('ping', 'R1', '10.4.4.4'));
+  /* ABR не принимает межзонные маршруты через не-backbone зону */
+  const disc = mk({
+    R1: { t: 'r', cfg: I('Loopback0', '10.1.0.1 255.255.255.255') + I('Gi0/0', '10.0.12.1 255.255.255.252') + 'router ospf 1\n network 10.1.0.1 0.0.0.0 area 0\n network 10.0.12.0 0.0.0.3 area 1\n' },
+    R2: { t: 'r', cfg: I('Loopback0', '10.2.0.1 255.255.255.255') + I('Gi0/0', '10.0.12.2 255.255.255.252') + I('Gi0/1', '10.0.23.1 255.255.255.252') + 'router ospf 1\n network 10.2.0.1 0.0.0.0 area 0\n network 10.0.12.0 0.0.0.3 area 1\n network 10.0.23.0 0.0.0.3 area 2\n' },
+    R3: { t: 'r', cfg: I('Gi0/0', '10.0.23.2 255.255.255.252') + I('Loopback0', '10.3.3.3 255.255.255.255') + 'router ospf 1\n network 10.0.23.0 0.0.0.3 area 2\n network 10.3.3.3 0.0.0.0 area 2\n' }
+  }, [['R1', 'Gi0/0', 'R2', 'Gi0/0'], ['R2', 'Gi0/1', 'R3', 'Gi0/0']]);
+  ok('#7 ABR не учит Area 2 через Area 1', !/10\.3\.3\.3/.test(disc.g('R1', 'show ip route')));
+}
 console.log(bad ? 'ошибок ' + bad : 'всё сошлось'); process.exit(bad ? 1 : 0);

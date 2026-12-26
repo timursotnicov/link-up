@@ -211,11 +211,12 @@ class Net {
   speed(n, i) { const p = this.peer[n + '|' + i], h = (d, j) => this.L(this.isec(d, j), /^duplex half$/); return Math.min(h(n, i) || p && h(p.d, p.i) ? 100 : 1e4, +this.spd(n, i) || +(p && this.spd(p.d, p.i)) || 1e4, this.phy(n, i).cap); }
   /* бюджет PoE: сначала порты static, потом устройства в том порядке, в каком они записаны в poe.on. Кому не хватило, тот в power-deny */
   poe(n) {
-    const q = this.b.dev[n].poe, o = {}; if (!q) return o; let left = q.max; const cf = {}, on = Object.fromEntries(Object.entries(q.on).map(([i, w]) => [normIf(i), w]));
+    const q = this.b.dev[n].poe, o = {}; if (!q) return o; let left = q.max; const cf = {}, on = Object.fromEntries(Object.entries(q.on).map(([i, w]) => [normIf(i), w])), real = Object.fromEntries(Object.entries(q.real || {}).map(([i, w]) => [normIf(i), w]));
     for (const p of q.ports) { const i = normIf(p), m = this.L(this.isec(n, i), /^power inline (auto|never|static)(?: max (\d+))?/); cf[i] = { a: m?.[1] || 'auto', max: m?.[2] ? m[2] / 1000 : q.top || 30 }; }
-    const live = i => cf[i].a !== 'never' && !this.shut(n, i) && this.peer[n + '|' + i] && on[i] && +this.L(this.isec(n, i), /^power inline consumption (\d+)/)?.[1] / 1000 || cf[i].a !== 'never' && !this.shut(n, i) && this.peer[n + '|' + i] && on[i] || 0;
-    for (const i in cf) { const c = cf[i], w = live(i); o[i] = { a: c.a, max: c.max, w: 0, st: 'off' }; if (c.a !== 'static' || this.shut(n, i)) continue; if (c.max > left + 1e-6) { if (w) o[i].st = 'power-deny'; continue; } left -= o[i].w = c.max; if (w) o[i].st = w > c.max ? 'power-deny' : 'on'; }
-    for (const i in on) { if (!cf[i] || cf[i].a === 'static') continue; const w = live(i); if (!w) continue; if (w > left + 1e-6 || w > cf[i].max) o[i].st = 'power-deny'; else { left -= o[i].w = w; o[i].st = 'on'; } }
+    const cons = i => +(this.L(this.isec(n, i), /^power inline consumption (\d+)/)?.[1] || 0) / 1000;
+    const need = i => { if (cf[i].a === 'never' || this.shut(n, i) || !this.peer[n + '|' + i] || !on[i]) return null; const c = cons(i); return { w: c || on[i], low: !!(c && c < (real[i] ?? Math.min(on[i], 8)) - 1e-6) }; };
+    for (const i in cf) { const c = cf[i], x = need(i); o[i] = { a: c.a, max: c.max, w: 0, st: 'off' }; if (c.a !== 'static' || this.shut(n, i)) continue; if (c.max > left + 1e-6) { if (x) o[i].st = 'power-deny'; continue; } left -= o[i].w = c.max; if (x) o[i].st = x.low || x.w > c.max ? 'power-deny' : 'on'; }
+    for (const i in on) { if (!cf[i] || cf[i].a === 'static') continue; const x = need(i); if (!x) continue; if (x.low || x.w > left + 1e-6 || x.w > cf[i].max) o[i].st = 'power-deny'; else { left -= o[i].w = x.w; o[i].st = 'on'; } }
     return o;
   }
   /* за портом устройство, которое питается по кабелю, а питание на порту выключено */
@@ -381,7 +382,7 @@ class Net {
     const fx = this.scan(), h0 = fx.trk && { ...this.rt.hsrp }; this.vpn = null; this.trk = null; this.dx = null; this.air = null; this.bnd = null; this.ntM = {}; this.qm = null; this.dai = fx.dai;
     this.hs(); this.wait = {};
     const run = () => { this.bc = {}; for (const n in this.d) this.rib[n] = this.ribBase(n); this.tunState(); this.bc = {}; for (const n in this.d) this.rib[n] = this.ribBase(n); this.ospf(); this.bgp(); this.late(); if (this.v6) { this.dad(); for (const n in this.d) this.rib6[n] = this.ribBase(n, 6); this.ospf(6); this.late(6); } };
-    run(); if (Object.keys(this.d).some(n => this.bgpT[n] && this.L(this.oproc(n), /^default-information/))) run(); /* default из BGP попадает в OSPF со второго прохода */
+    run(); if (Object.keys(this.d).some(n => this.bgpT[n] && this.oprocs(n).some(s => this.L(s, /^default-information/)))) run(); /* default из BGP попадает в OSPF со второго прохода */
     let again = 0;
     for (const n in this.d) for (const f of this.l3[n]) if (f.kind === 'tun' && f.up && f.tdst) { const r = this.look(n, f.tdst); if (r && r.ifn === f.n) { this.rec[n + '|' + f.n] = 1; again = 1; } }
     if (again) run(); if (fx.trk) this.tracks(run, h0);
@@ -480,8 +481,8 @@ class Net {
     }
     const doing = new Set();
     for (const h of all) {
-      h.st = 'Init'; if (!h.f.up) continue; const k = h.v + h.g + '|' + h.ip, hello = o => !h.f.in || this.pass(h.dev, h.f.in, h.v ? { src: o.f.ip, dst: '224.0.0.18', proto: 'vrrp' } : { src: o.f.ip, dst: h.ver === 2 ? '224.0.0.102' : '224.0.0.2', proto: 'udp', sport: 1985, dport: 1985 });
-      const seen = this.bcast(h.f).map(x => x.f), grp = all.filter(o => o.f.up && o.v === h.v && o.g === h.g && o.ip === h.ip && (o === h || seen.includes(o.f) && o.ver === h.ver && o.au === h.au && hello(o)));
+      h.st = 'Init'; if (!h.f.up || !h.f.ip || !inNet(ip2n(h.ip), ip2n(h.f.ip), h.f.len)) continue; const k = h.v + h.g + '|' + h.ip, hello = o => !h.f.in || this.pass(h.dev, h.f.in, h.v ? { src: o.f.ip, dst: '224.0.0.18', proto: 'vrrp' } : { src: o.f.ip, dst: h.ver === 2 ? '224.0.0.102' : '224.0.0.2', proto: 'udp', sport: 1985, dport: 1985 });
+      const seen = this.bcast(h.f).map(x => x.f), grp = all.filter(o => o.f.up && o.f.ip && inNet(ip2n(o.ip), ip2n(o.f.ip), o.f.len) && o.v === h.v && o.g === h.g && o.ip === h.ip && (o === h || seen.includes(o.f) && o.ver === h.ver && o.au === h.au && hello(o)));
       const best = grp.slice().sort((a, b) => b.pr - a.pr || ip2n(b.f.ip) - ip2n(a.f.ip))[0];
       let cur = grp.find(o => o.dev === this.rt.hsrp[k]); if (!cur || best.pr > cur.pr && best.pre) cur = best;
       h.act = cur; h.st = cur === h ? 'Active' : 'Standby'; h.sb = grp.find(o => o !== cur);
@@ -500,7 +501,7 @@ class Net {
     const r = []; if (this.d[n].pc) return r; const A = f => v === 6 ? this.gua(f) : f.ip ? [f] : [];
     for (const f of this.l3[n]) if (f.up) for (const a of A(f)) { const e = { p: base(ip2n(a.ip), a.len), len: a.len, src: 'C', ad: 0, m: 0, ifn: f.n }; if (v === 4 || !r.some(x => x.p === e.p && x.len === e.len)) r.push(e); }
     if (v === 4 && !this.routes(n)) return r; const pre = v === 6 ? 'ipv6 route ' : 'ip route ';
-    const st = this.d[n].g.filter(l => l.startsWith(pre)).map(l => this.srt(l)).filter(s => s && (!s.trk || this.trkSt(n, s.trk) !== false));
+    const st = this.d[n].g.filter(l => l.startsWith(pre)).map(l => this.srt(l)).filter(s => s && s.ad < 255 && (!s.trk || this.trkSt(n, s.trk) !== false));
     for (let pass = 0; pass < 3; pass++) for (const s of st) {
       if (s.done) continue;
       if (s.nh && s.ifn) { if (this.iface(n, s.ifn)?.up) { this.ins(r, { ...s, src: 'S', m: 0, gw: s.nh, both: 1 }); s.done = 1; } }
@@ -513,7 +514,7 @@ class Net {
   }
   /* следующий узел известен только из OSPF или BGP: статический маршрут встаёт после них (рекурсивный поиск) */
   late(v = 4) { const W = (v === 6 ? this.wait6 : this.wait) || {}, B = v === 6 ? this.rib6 : this.rib; for (const n in W) for (let k = 0; k < 3; k++) for (const s of W[n]) { if (s.done) continue; const r = B[n], a = ip2n(s.nh), c = this.lpm(r, s.nh); if (!c || !c.len || s.len >= c.len && inNet(a, s.p, s.len) && c.p === s.p) continue; this.ins(r, { ...s, src: 'S', m: 0, ifn: c.ifn, gw: c.src === 'C' ? s.nh : c.gw }); s.done = 1; } }
-  ins(r, e) { const o = r.filter(x => x.p === e.p && x.len === e.len); if (o.length) { const a = o[0]; if (a.ad < e.ad || a.ad === e.ad && a.m < e.m) return; if (a.ad > e.ad || a.m > e.m) for (const x of o) r.splice(r.indexOf(x), 1); else if (o.some(x => x.gw === e.gw && x.ifn === e.ifn)) return; } r.push(e); }
+  ins(r, e) { if (e.ad >= 255) return; const o = r.filter(x => x.p === e.p && x.len === e.len); if (o.length) { const a = o[0]; if (a.ad < e.ad || a.ad === e.ad && a.m < e.m) return; if (a.ad > e.ad || a.m > e.m) for (const x of o) r.splice(r.indexOf(x), 1); else if (o.some(x => x.gw === e.gw && x.ifn === e.ifn)) return; } r.push(e); }
   lpm(r, ip) { const a = ip2n(ip); let b = null; for (const e of r) if (inNet(a, e.p, e.len) && (!b || e.len > b.len)) b = e; return b; }
   /* равные маршруты: CEF раскладывает потоки по паре «откуда, куда», один поток всегда идёт одной дорогой */
   eq(r, e, src, dst) { if (!e) return e; const L = r.filter(x => x.p === e.p && x.len === e.len); if (L.length < 2) return e; let h = 0; for (const c of (src || '') + '>' + dst) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; return L[(h >>> 5) % L.length]; }
@@ -577,10 +578,10 @@ class Net {
       if (!v6 && (!inF || inF.nat === 'inside') && out.nat === 'outside' && this.natOut(n, p, sess, out.n) === 'full') return no('nat', n); /* и свои пакеты, если источник попал в список */
       const fo = v6 ? out.out6 : out.out, mo = v6 ? out.mss6 : out.mss; if (inF && fo && !this.pass(n, fo, p)) return no('acl', n, { acl: fo, ifn: out.n });
       if (mo && p.mss) p.mss = Math.min(p.mss, mo);
-      let nx = null; const vt = !v6 && this.vpn && this.vpnHop(n, r, p, depth, no); if (vt) { if (vt.why) return vt; if (p.cap) this.tap.tun(n, p, { ...vt.out, ts: 'vpn' }, depth); n = vt.nx.dev; inF = vt.nx; path.push(n); hops.push(vt.nx.ip); srcs.push(p.src); continue; } const big = m => p.size > m && (v6 || !(p.cap && !p.df && (p.frag = Math.min(p.frag || m, m)))); /* роутер IPv6 не дробит никогда */
+      let nx = null; const vt = !v6 && this.vpn && this.vpnHop(n, r, p, depth, no); const big = m => p.size > m && (v6 || !(p.cap && !p.df && (p.frag = Math.min(p.frag || m, m)))); /* роутер IPv6 не дробит никогда */ if (vt) { if (vt.why) return vt; if (vt.out.mtu && big(vt.out.mtu)) return no('mtu', n, { mtu: vt.out.mtu, tun: 1 }); if (p.cap) this.tap.tun(n, p, { ...vt.out, ts: 'vpn' }, depth); n = vt.nx.dev; inF = vt.nx; path.push(n); hops.push(vt.nx.ip); srcs.push(p.src); continue; }
       if (out.kind === 'tun') {
         if (!out.up) return no('tun', n);
-        if (big(v6 && out.mtu6 || out.ipmtu)) return no('mtu', n, { mtu: v6 && out.mtu6 || out.ipmtu });
+        if (big(v6 && out.mtu6 || out.ipmtu)) return no('mtu', n, { mtu: v6 && out.mtu6 || out.ipmtu, tun: 1 });
         const t = this.tunTo(out, depth); if (!t.ok) return no('tun', n, { t }); nx = t.f; if (p.cap) this.tap.tun(n, p, { src: this.tsrc(out), dst: out.tdst, gre: !out.vti, ts: out.prof && this.profTs(n, out.prof), key: out.key }, depth);
       } else if (out.cmap && !v6) {
         let ae = null; const c = this.cm(n, out).find(c => c.acl && (ae = this.acl(n, c.acl)?.find(e => aceHit(e, p))) && ae.act === 'permit');
@@ -588,7 +589,7 @@ class Net {
           const s = this.sa(n, { src: out.ip, dst: c.peer, ts: c.ts, acl: c.acl, pfs: c.pfs, ace: ae }, depth); if (!s.p2) return no('ipsec', n, { s });
           if (this.enc) this.enc.push(n + '|' + c.peer + '|' + ae.txt);
           const o = this.fwd(n, { src: out.ip, dst: c.peer, proto: 'esp' }, [], null, depth + 1); if (!o.ok) return no('ipsec', n, { s, o });
-          if (big(1438)) return no('mtu', n, { mtu: 1438 });
+          if (big(1438)) return no('mtu', n, { mtu: 1438, tun: 1 });
           nx = o.inF; clear = true; if (p.cap) this.tap.tun(n, p, { src: out.ip, dst: c.peer, ts: c.ts }, depth);
         }
       }
@@ -598,7 +599,7 @@ class Net {
         if (!v6 && !c.length && r.src === 'S' && !r.gw) c = near.filter(x => this.routes(x.f.dev) && !this.d[x.f.dev].pc && !this.L(x.f.s, /^no ip proxy-arp$/) && (e => e && e.ifn !== x.f.n)(this.look(x.f.dev, to))).slice(0, 1);
         if (!v6 && c.length) { const sp = near.filter(x => this.d[x.f.dev].pc?.spoof === to && x.f.dev !== n); if (sp.length) c = [...sp, ...c]; if (this.dai) c = c.filter(x => this.arpOk(x.f, to, x.path) && this.arpOk(out, out.ip, this.bcast(x.f).find(y => y.f === out)?.path || [])); if (c[0] && sp.includes(c[0])) return no('spoof', n, { to, out, by: c[0].f.dev }); }
         if (!c.length) return no('arp', n, { to, out }); c.sort((a, b) => !!this.d[b.f.dev].pc - !!this.d[a.f.dev].pc || (this.d[b.f.dev].pc?.arp || 0) - (this.d[a.f.dev].pc?.arp || 0)); /* два компьютера с одним адресом: выигрывает тот, кто громче отвечает на ARP */ nx = c[0].f; if (p.tk) p.tk.push({ n, out, nx, path: c[0].path, inF, p: { ...p } }); if (this.air && (this.air[n]?.slow || this.air[nx.dev]?.slow)) slow = 1; if (this.dupBad(n, out.par || out.n) || c[0].path.some(h => this.dupBad(h.sw, h.i))) slow = 1; if (this.d[n].pc?.cable || this.d[nx.dev].pc?.cable || this.crc(n, out.par || out.n) || c[0].path.some(h => this.crc(h.sw, h.i))) slow = crc = 1;
-        if (!v6 && !inF && out.ipmtu && big(out.ipmtu)) return no('mtu', n, { mtu: out.ipmtu }); /* свой пакет с DF больше ip mtu */
+        if (!v6 && out.ipmtu && big(out.ipmtu)) return no('mtu', n, { mtu: out.ipmtu }); /* свой и транзитный пакет с DF больше ip mtu */
         const om = v6 && out.mtu6 || out.mtu; if (big((p.cap || v6) && !om ? 1500 : om)) return no('mtu', n, { mtu: om || 1500 });
         if (p.cap) this.tap.hop(n, out, nx, to, c, p);
       }
@@ -639,7 +640,7 @@ class Net {
     if (is6(dst)) dst = can6(dst); const p = { src: o.src || null, dst, ...(o.oif ? { oif: o.oif } : {}), proto: o.proto || 'icmp', sport: o.sport || (o.proto === 'udp' && o.port === 123 ? 123 : 49152), dport: o.port || 0, size: o.size || 100, mss: o.mss }, sess = [];
     const f = this.fwd(n, p, sess); if (!f.ok) return { ok: false, st: 'fwd', f, sess };
     const back = { ...f.p, src: f.p.dst, dst: f.p.src, sport: f.p.dport, dport: f.p.sport, est: 1 }; delete back.oif; if (lla(back.dst)) back.oif = f.inF?.n;
-    const r = this.fwd(f.dev, back, sess); if (!r.ok || r.dev !== n) return { ok: false, st: 'rev', f, r, sess };
+    const r = this.fwd(f.dev, back, sess); if (!r.ok || r.dev !== n || r.p.src !== dst || p.proto !== 'icmp' && r.p.sport !== p.dport) return { ok: false, st: 'rev', f, r, sess };
     if (p.proto !== 'icmp' && !this.listens(f.dev, f.p, n, f)) return { ok: false, st: 'refused', f }; /* отказ тоже пакет: он должен найти дорогу обратно */
     return { ok: true, f, r, sess, mss: r.p.mss };
   }
@@ -665,7 +666,18 @@ class Net {
     return { ok: true };
   }
   /* Загрузка страницы: сегмент полного размера с битом DF */
-  web(n, ip, port = 443) { if (is6(ip)) return this.webv6(n, ip, port); const a = this.talk(n, ip, { proto: 'tcp', port, mss: 1460 }); if (!a.ok) return a; const b = this.talk(n, ip, { proto: 'tcp', port, size: (a.mss || 1460) + 40 }); return b.ok ? b : { ...b, st: 'big' }; }
+  web(n, ip, port = 443) {
+    if (is6(ip)) return this.webv6(n, ip, port);
+    const a = this.talk(n, ip, { proto: 'tcp', port, mss: 1460 }); if (!a.ok) return a;
+    let size = (a.mss || 1460) + 40;
+    for (let k = 0; k < 4; k++) {
+      const b = this.talk(n, ip, { proto: 'tcp', port, size }); if (b.ok) return b;
+      const q = b.st === 'fwd' ? b.f : b.r;
+      if (q?.why !== 'mtu' || q.tun || q.mute || q.mtu < 576 || !q.p.src || q.at !== n && !(x => x.ok && x.dev === (b.st === 'fwd' ? n : b.f.dev))(this.fwd(q.at, { src: q.inF?.ip || null, dst: q.p.src, proto: 'icmp', it: ['packet-too-big', 'unreachable'], est: 1 }, (b.sess || []).slice()))) return { ...b, st: 'big' };
+      size = q.mtu;
+    }
+    return { ...a, ok: false, st: 'big' };
+  }
   /* IPv6: про слишком большой пакет роутер пишет отправителю (Packet Too Big), и тот уменьшает сегмент. Если это письмо режут, страница висит */
   webv6(n, ip, port) {
     const a = this.talk(n, ip, { proto: 'tcp', port, mss: 1440 }); if (!a.ok) return a; let size = (a.mss || 1440) + 60;
@@ -739,62 +751,115 @@ class Net {
     if (!o || !!o.acl !== !!c.acl) return no('QM_IDLE', 'nopeer', { m });
     const md = x => c.acl && x ? x.replace(/\|.*/, '') : x; /* для сетей за шлюзами IOS сам берёт tunnel mode */
     const T = (r, x) => (x || '').split(' ').map(y => md(this.tset(r, y))).filter(Boolean), U = T(m, o.ts), t = T(n, c.ts).find(x => U.includes(x)); if (!t) return no('QM_IDLE', 'ts', { m }); /* наборов может быть несколько, берётся первый общий */
-    if (c.pfs && o.pfs && c.pfs !== o.pfs) return no('QM_IDLE', 'ts', { m, pfs: 1 });
-    if (c.acl) { const x = this.acl(n, c.acl) || [], y = this.acl(m, o.acl) || []; const s = e => [e.proto, e.src, e.dst].join('/'), z = e => [e.proto, e.dst, e.src].join('/'); if (!(c.ace ? [c.ace] : x).some(e => y.some(q => s(e) === z(q)))) return no('QM_IDLE', 'proxy', { m }); }
+    if ((c.pfs || '') !== (o.pfs || '')) return no('QM_IDLE', 'ts', { m, pfs: 1 });
+    if (c.acl) {
+      const cov = (d, e) => (d.proto === 'ip' || d.proto === e.proto) && [0, 1].every(k => { const a = k ? d.dst : d.src, b = k ? e.dst : e.src; return ((b[1] & ~a[1]) >>> 0) === 0 && (((a[0] ^ b[0]) & ~a[1]) >>> 0) === 0; });
+      const perm = L => L.filter((e, i) => e.act === 'permit' && !L.slice(0, i).some(d => d.act === 'deny' && cov(d, e)));
+      const x = perm(this.acl(n, c.acl) || []), y = perm(this.acl(m, o.acl) || []), s = e => [e.proto, e.src, e.dst].join('/'), z = e => [e.proto, e.dst, e.src].join('/');
+      if (!(c.ace ? x.filter(e => e === c.ace || e.seq === c.ace.seq) : x).some(e => y.some(q => s(e) === z(q)))) return no('QM_IDLE', 'proxy', { m });
+    }
     return { p1: 'QM_IDLE', p2: true, m, ts: t.replace(/\|.*/, '') };
   }
 
   /* ---------- OSPF ---------- */
-  oproc(n, v = 4) { return v === 6 ? this.routes6(n) ? this.secs(n, /^ipv6 router ospf /)[0] : null : this.routes(n) ? this.secs(n, /^router ospf /)[0] : null; }
+  oprocs(n, v = 4) { return v === 6 ? this.routes6(n) ? this.secs(n, /^ipv6 router ospf /) : [] : this.routes(n) ? this.secs(n, /^router ospf /) : []; }
+  oproc(n, v = 4) { return this.oprocs(n, v)[0] || null; }
   /* ridOld: процесс уже работает со старым router-id, новый он возьмёт после clear ip ospf process */
-  rid(n, v = 4) { const s0 = this.oproc(n, v), o = this.d[n][v === 6 ? 'ridOld6' : 'ridOld']; if (o && o.s === s0) return o.id; const s = s0 || v === 4 && this.secs(n, /^router bgp /)[0], m = this.L(s, /^router-id (\S+)/) || this.L(s, /^bgp router-id (\S+)/); if (m) return m[1]; const c = this.l3[n].filter(f => f.ip && f.up), l = c.filter(f => f.kind === 'loop'); return (l.length ? l : c).map(f => f.ip).sort((a, b) => ip2n(b) - ip2n(a))[0] || '0.0.0.0'; }
-  oif(n, v = 4) {
-    const s = this.oproc(n, v), V6 = v === 6, w = V6 ? 'ipv6 ospf ' : 'ip ospf '; if (!s || V6 && this.rid(n, 6) === '0.0.0.0') return []; /* без router-id процесс OSPFv3 не запускается */
-    const nets = s.l.map(l => /^network (\S+) (\S+) area (\S+)/.exec(l)).filter(Boolean).sort((a, b) => ip2n(a[2]) - ip2n(b[2])), def = this.L(s, /^passive-interface default$/), ref = +(this.L(s, /^auto-cost reference-bandwidth (\d+)/)?.[1] || 100), bw = f => +(this.L(f.s, /^bandwidth (\d+)/)?.[1] || 0) / 1000 || (f.kind === 'tun' ? .1 : /^Fast/.test(f.n) ? 100 : 1000), aid = x => isIp(x) ? ip2n(x) : +x;
-    const arA = new Map(s.l.map(l => /^area (\S+) authentication( message-digest)?$/.exec(l)).filter(Boolean).map(m => [aid(m[1]), m[2] ? 'md5' : 'text']));
+  rid(n, v = 4, s0 = this.oproc(n, v)) { const o = this.d[n][v === 6 ? 'ridOld6' : 'ridOld']; if (o && s0) { if (o.s === s0) return o.id; if (o.m?.[s0.h]) return o.m[s0.h]; } const s = s0 || v === 4 && this.secs(n, /^router bgp /)[0], m = this.L(s, /^router-id (\S+)/) || this.L(s, /^bgp router-id (\S+)/); if (m) return m[1]; const c = this.l3[n].filter(f => f.ip && f.up), l = c.filter(f => f.kind === 'loop'); return (l.length ? l : c).map(f => f.ip).sort((a, b) => ip2n(b) - ip2n(a))[0] || '0.0.0.0'; }
+  oif(n, v = 4, only = null) {
+    const procs = only ? [only] : this.oprocs(n, v), V6 = v === 6, w = V6 ? 'ipv6 ospf ' : 'ip ospf '; if (!procs.length) return [];
+    const refOf = s => +(this.L(s, /^auto-cost reference-bandwidth (\d+)/)?.[1] || 100), bw = f => +(this.L(f.s, /^bandwidth (\d+)/)?.[1] || 0) / 1000 || (f.kind === 'tun' ? .1 : /^Fast/.test(f.n) ? 100 : 1000), aid = x => isIp(x) ? ip2n(x) : +x;
+    const pmap = procs.filter(s => !V6 || this.rid(n, 6, s) !== '0.0.0.0').map(s => ({
+      s, pid: s.h.split(' ')[V6 ? 3 : 2],
+      nets: s.l.map(l => /^network (\S+) (\S+) area (\S+)/.exec(l)).filter(Boolean).sort((a, b) => ip2n(a[2]) - ip2n(b[2])),
+      def: this.L(s, /^passive-interface default$/),
+      ref: refOf(s),
+      arA: new Map(s.l.map(l => /^area (\S+) authentication( message-digest)?$/.exec(l)).filter(Boolean).map(m => [aid(m[1]), m[2] ? 'md5' : 'text'])),
+    }));
+    if (!pmap.length) return [];
     return this.l3[n].filter(f => V6 ? f.up && f.v6.length : f.ip && f.up).map(f => {
-      const m = V6 ? null : nets.find(m => { const w = (~ip2n(m[2])) >>> 0; return band(ip2n(f.ip), w) === band(ip2n(m[1]), w); }), x = this.L(f.s, V6 ? /^ipv6 ospf (\d+) area (\S+)/ : /^ip ospf (\d+) area (\S+)/), a = V6 ? x && x[1] === s.h.split(' ')[3] && [0, x[2]] : x && [0, x[2]] || m && [0, m[3]]; if (!a) return null;
-      const g = re => { for (const l of f.s.l) if (l.startsWith(w)) { const m = re.exec(l.slice(w.length)); if (m) return m[1]; } }, h = +g(/^hello-interval (\d+)/) || 10, area = aid(a[1]), am = g(/^authentication (message-digest|null)$/) || (f.s.l.includes(w + 'authentication') ? 'text' : '') || arA.get(area) || '', md = /^m/.test(am), tx = am === 'text';
-      return { f, v, area, exp: !!x, pas: def ? !s.l.includes('no passive-interface ' + f.n) : s.l.includes('passive-interface ' + f.n), h, dd: +g(/^dead-interval (\d+)/) || h * 4, cost: +g(/^cost (\d+)/) || (f.kind === 'loop' ? 1 : Math.min(65535, Math.max(1, Math.floor(ref / bw(f))))), ks: md ? f.s.l.filter(l => /^ip ospf message-digest-key /.test(l)) : [], pri: +(g(/^priority (\d+)/) ?? 1), au: md ? 'md5:' + (g(/^message-digest-key (.+)/) || '') : tx ? 'text:' + (g(/^authentication-key (.+)/) || '') : '', mi: f.s.l.includes(w + 'mtu-ignore'), pt: f.kind === 'tun' && !g(/^network (broadcast)/) || !!g(/^network (point-to-point)/) };
+      const x = this.L(f.s, V6 ? /^ipv6 ospf (\d+) area (\S+)/ : /^ip ospf (\d+) area (\S+)/);
+      let P = null, a = null;
+      if (x) { P = pmap.find(q => q.pid === x[1]); if (!P) return null; a = [0, x[2]]; }
+      else if (!V6) { for (const q of pmap) { const m = q.nets.find(m => { const wm = (~ip2n(m[2])) >>> 0; return band(ip2n(f.ip), wm) === band(ip2n(m[1]), wm); }); if (m) { P = q; a = [0, m[3]]; break; } } }
+      if (!P || !a) return null;
+      const s = P.s, g = re => { for (const l of f.s.l) if (l.startsWith(w)) { const m = re.exec(l.slice(w.length)); if (m) return m[1]; } }, h = +g(/^hello-interval (\d+)/) || 10, area = aid(a[1]), am = g(/^authentication (message-digest|null)$/) || (f.s.l.includes(w + 'authentication') ? 'text' : '') || P.arA.get(area) || '', md = /^m/.test(am), tx = am === 'text';
+      return { f, v, pid: P.pid, proc: s, area, exp: !!x, pas: P.def ? !s.l.includes('no passive-interface ' + f.n) : s.l.includes('passive-interface ' + f.n), h, dd: +g(/^dead-interval (\d+)/) || h * 4, cost: +g(/^cost (\d+)/) || (f.kind === 'loop' ? 1 : Math.min(65535, Math.max(1, Math.floor(P.ref / bw(f))))), ks: md ? f.s.l.filter(l => /^ip ospf message-digest-key /.test(l)) : [], pri: +(g(/^priority (\d+)/) ?? 1), au: md ? 'md5:' + (g(/^message-digest-key (.+)/) || '') : tx ? 'text:' + (g(/^authentication-key (.+)/) || '') : '', mi: f.s.l.includes(w + 'mtu-ignore'), pt: f.kind === 'tun' && !g(/^network (broadcast)/) || !!g(/^network (point-to-point)/) };
     }).filter(Boolean);
   }
   ospf(v = 4) {
-    const O = {}, V6 = v === 6, NB = {}, RB = V6 ? this.rib6 : this.rib, src = f => V6 ? this.ll(f) : f.ip, ad = f => V6 ? this.gua(f) : [f], filt = f => V6 ? f.in6 : f.in, MC = V6 ? 'ff02::5' : '224.0.0.5'; if (V6) this.nbr6 = NB; else this.nbr = NB;
-    for (const n in this.d) if (!this.d[n].pc) { O[n] = this.oif(n, v); NB[n] = []; } if (V6) this.oifs6 = O; else this.oifs = O;
-    const rid = {}; for (const n in O) rid[n] = this.rid(n, v);
+    const O = {}, P = {}, V6 = v === 6, NB = {}, RB = V6 ? this.rib6 : this.rib, src = f => V6 ? this.ll(f) : f.ip, ad = f => V6 ? this.gua(f) : [f], filt = f => V6 ? f.in6 : f.in, MC = V6 ? 'ff02::5' : '224.0.0.5'; if (V6) this.nbr6 = NB; else this.nbr = NB;
+    const pkey = (n, pid) => n + '|' + pid, rid = {};
+    for (const n in this.d) if (!this.d[n].pc) {
+      O[n] = this.oif(n, v); NB[n] = [];
+      for (const s of this.oprocs(n, v)) { const pid = s.h.split(' ')[V6 ? 3 : 2], k = pkey(n, pid); P[k] = { n, pid, s, ifs: O[n].filter(x => x.proc === s), nb: [], areas: new Set() }; for (const x of P[k].ifs) P[k].areas.add(x.area); P[k].abr = P[k].areas.has(0) && P[k].areas.size > 1; rid[k] = this.rid(n, v, s); }
+    }
+    if (V6) this.oifs6 = O; else this.oifs = O;
     for (const n in O) for (const a of O[n]) for (const { f } of this.bcast(a.f)) {
       const b = O[f.dev]?.find(x => x.f === f); if (!b || a.pas || b.pas) continue;
+      const ak = pkey(n, a.pid), bk = pkey(f.dev, b.pid);
       let why = ''; const hello = (x, y) => !filt(y.f) || this.pass(y.f.dev, filt(y.f), { src: src(x.f), dst: MC, proto: 'ospf' }), k = x => x.au.slice(0, 3);
-      if (a.area !== b.area) why = 'area'; else if (!V6 && (a.f.len !== b.f.len && !(a.pt && b.pt) || !inNet(ip2n(a.f.ip), ip2n(b.f.ip), Math.min(a.f.len, b.f.len)))) why = 'subnet'; else if (a.h !== b.h || a.dd !== b.dd) why = 'timers'; else if (k(a) !== k(b)) why = 'auth'; else if (k(a) === 'tex' && a.au !== b.au || k(a) === 'md5' && (a.ks.length || b.ks.length) && !a.ks.some(k => b.ks.includes(k))) why = 'auth'; else if (rid[n] === rid[f.dev]) why = 'rid';
+      if (a.area !== b.area) why = 'area'; else if (!V6 && (a.f.len !== b.f.len && !(a.pt && b.pt) || !inNet(ip2n(a.f.ip), ip2n(b.f.ip), Math.min(a.f.len, b.f.len)))) why = 'subnet'; else if (a.h !== b.h || a.dd !== b.dd) why = 'timers'; else if (k(a) !== k(b)) why = 'auth'; else if (k(a) === 'tex' && a.au !== b.au || k(a) === 'md5' && (a.ks.length || b.ks.length) && !a.ks.some(k => b.ks.includes(k))) why = 'auth'; else if (rid[ak] === rid[bk]) why = 'rid';
       const iMtu = x => V6 && x.f.mtu6 || (x.f.kind === 'tun' ? x.f.ipmtu : !V6 && x.f.ipmtu || x.f.mtu);
       let st = why ? '' : !hello(b, a) ? '' : !hello(a, b) ? 'INIT' : iMtu(a) !== iMtu(b) && !(iMtu(a) > iMtu(b) ? b.mi || a.mi && 0 : a.mi) ? 'EXSTART' : 'FULL';
-      NB[n].push({ a, b, dev: f.dev, st, why });
+      const edge = { a, b, dev: f.dev, pkey: bk, st, why }; NB[n].push(edge); P[ak].nb.push(edge);
     }
     /* туннель пропускает только в одну сторону: принимающий слышит Hello без своего router-id */
-    for (const n in O) for (const b of O[n]) if (b.f.kind === 'tun' && b.f.up && !b.pas && !this.bcast(b.f).length) { const t = this.tunTo(b.f, 0), a = t.ok && O[t.f.dev]?.find(x => x.f === t.f); if (a && !a.pas) NB[t.f.dev].push({ a, b, dev: n, st: a.area === b.area ? 'INIT' : '', why: a.area === b.area ? '' : 'area' }); }
+    for (const n in O) for (const b of O[n]) if (b.f.kind === 'tun' && b.f.up && !b.pas && !this.bcast(b.f).length) { const t = this.tunTo(b.f, 0), a = t.ok && O[t.f.dev]?.find(x => x.f === t.f); if (a && !a.pas) { const edge = { a, b, dev: n, pkey: pkey(n, b.pid), st: a.area === b.area ? 'INIT' : '', why: a.area === b.area ? '' : 'area' }; NB[t.f.dev].push(edge); P[pkey(t.f.dev, a.pid)].nb.push(edge); } }
     this.elect(O, NB, rid, v);
-    const act = n => NB[n].filter(x => x.st === 'FULL' && x.a.pt === x.b.pt); /* разный тип сети: сосед FULL, а маршрутов нет */
-    const max = {}; for (const n in O) max[n] = +(this.L(this.oproc(n, v), /^maximum-paths (\d+)/)?.[1] || 4);
-    for (const n in O) {
-      if (!O[n].length) continue;
-      /* H: первые шаги к узлу, при равной стоимости их несколько */
-      const D = { [n]: 0 }, H = {}, q = [n], ids = { [rid[n]]: n }; /* два роутера с одним router-id в базе неразличимы: дальний теряется */
-      while (q.length) { q.sort((a, b) => D[a] - D[b]); const u = q.shift(); for (const e of act(u)) { if ((ids[rid[e.dev]] ||= e.dev) !== e.dev) continue; const c = D[u] + e.a.cost, h = u === n ? [{ gw: src(e.b.f), ifn: e.a.f.n }] : H[u]; if (D[e.dev] === undefined || c < D[e.dev]) { D[e.dev] = c; H[e.dev] = h.slice(); if (!q.includes(e.dev)) q.push(e.dev); } else if (c === D[e.dev] && e.dev !== n) for (const x of h) if (H[e.dev].length < max[n] && !H[e.dev].some(y => y.gw === x.gw && y.ifn === x.ifn)) H[e.dev].push(x); } }
-      const mine = new Set(O[n].map(x => x.area)), put = (m, e) => {
+    const act = pk => P[pk].nb.filter(x => x.st === 'FULL' && x.a.pt === x.b.pt); /* разный тип сети: сосед FULL, а маршрутов нет */
+    const max = {}; for (const pk in P) max[pk] = +(this.L(P[pk].s, /^maximum-paths (\d+)/)?.[1] || 4);
+    const step = (st, ea, abr, skAbr) => {
+      if (st === 'init') return ea === 0 ? 'in0' : 'n:' + ea;
+      if (st === 'in0') return ea === 0 ? 'in0' : 'a:' + ea;
+      if (st.startsWith('n:')) { const A = +st.slice(2); return ea === A ? st : skAbr ? null : ea === 0 ? 'via0' : abr ? 'a:' + ea : null; }
+      if (st === 'via0') return ea === 0 ? 'via0' : 'a:' + ea;
+      return ea === +st.slice(2) ? st : null;
+    };
+    const rsrc = (st, ax, abr, skAbr) => {
+      if (st === 'in0') return ax === 0 ? 'O' : V6 ? 'OI' : 'O IA';
+      if (st.startsWith('n:')) { const A = +st.slice(2); return ax === A ? 'O' : !skAbr && (ax === 0 || abr) ? V6 ? 'OI' : 'O IA' : null; }
+      if (st === 'via0') return V6 ? 'OI' : 'O IA';
+      return ax === +st.slice(2) ? V6 ? 'OI' : 'O IA' : null;
+    };
+    const rbCache = {};
+    for (const sk in P) {
+      const sp = P[sk], n = sp.n; if (!sp.ifs.length) continue;
+      /* H: первые шаги к узлу-состоянию (с учётом правила магистрали Area 0), при равной стоимости их несколько */
+      const start = sk + '@init', D = { [start]: 0 }, H = {}, q = [{ k: start, pk: sk, st: 'init' }], ids = { [rid[sk]]: sk }; /* два роутера с одним router-id в базе неразличимы: дальний теряется */
+      const reached = {};
+      while (q.length) {
+        q.sort((a, b) => D[a.k] - D[b.k]); const u = q.shift();
+        for (const e of act(u.pk)) {
+          const ns = step(u.st, e.a.area, P[u.pk].abr, sp.abr); if (!ns) continue;
+          if ((ids[rid[e.pkey]] ||= e.pkey) !== e.pkey) continue;
+          const vk = e.pkey + '@' + ns, c = D[u.k] + e.a.cost, h = u.k === start ? [{ gw: src(e.b.f), ifn: e.a.f.n }] : H[u.k];
+          if (D[vk] === undefined || c < D[vk]) { D[vk] = c; H[vk] = h.slice(); if (!q.some(x => x.k === vk)) q.push({ k: vk, pk: e.pkey, st: ns }); (reached[e.pkey] ||= new Map()).set(ns, vk); }
+          else if (c === D[vk] && e.pkey !== sk) for (const x of h) if (H[vk].length < max[sk] && !H[vk].some(y => y.gw === x.gw && y.ifn === x.ifn)) H[vk].push(x);
+        }
+      }
+      const put = (vk, mk, e) => {
         /* внутри OSPF порядок свой: O, IA, E1, E2, потом метрика, а у E2 ещё и дорога до того, кто принёс маршрут */
         const K = x => [x.src === 'O' ? 0 : /I/.test(x.src) ? 1 : /1$/.test(x.src) ? 2 : 3, x.m, /2$/.test(x.src) ? x.fm : 0], old = RB[n].filter(x => x.p === e.p && x.len === e.len && x.src[0] === 'O'); if (old.length) { const a = K(e), b = K(old[0]), d = a[0] - b[0] || a[1] - b[1] || a[2] - b[2]; if (d > 0) return; if (d < 0) for (const x of old) RB[n].splice(RB[n].indexOf(x), 1); }
-        for (const h of H[m]) if (RB[n].filter(x => x.p === e.p && x.len === e.len && x.ad === e.ad && x.m === e.m).length < max[n]) this.ins(RB[n], { ...e, ...h, from: rid[m] }); }, E = V6 ? 'OE' : 'O E';
-      for (const m in D) if (m !== n) {
-        for (const x of O[m]) for (const y of ad(x.f)) { const len = x.f.kind === 'loop' && !x.pt ? V6 ? 128 : 32 : y.len; put(m, { p: base(ip2n(y.ip), len), len, src: mine.has(x.area) ? 'O' : V6 ? 'OI' : 'O IA', ad: 110, m: D[m] + x.cost }); }
-        const s = this.oproc(m, v), rb = this.ribBase(m, v), ex = (tail, df) => { const M = +(/ metric (\d+)/.exec(tail || '')?.[1] ?? df), t = / metric-type 1/.test(tail || '') ? 1 : 2; return { t, m: t === 1 ? M + D[m] : M, fm: D[m] }; };
-        const df = this.L(s, /^default-information originate( always)?(.*)$/); if (df && (df[1] || rb.some(e => !e.len) || !V6 && this.bgpT[m]?.some(e => !e.len && !e.ib && e.best))) { const x = ex(df[2], 1); put(m, { p: V6 ? 0n : 0, len: 0, src: (V6 ? 'OE' : 'O*E') + x.t, ad: 110, m: x.m, fm: x.fm }); }
-        for (const w of ['static', 'connected']) { const rd = this.L(s, new RegExp('^redistribute ' + w + '(.*)$')); if (rd) { const x = ex(rd[1], 20); for (const e of rb) if (e.len && e.src === (w === 'static' ? 'S' : 'C') && !O[m].some(x => x.f.n === e.ifn && w === 'connected')) put(m, { p: e.p, len: e.len, src: E + x.t, ad: 110, m: x.m, fm: x.fm }); } }
+        for (const h of H[vk]) if (RB[n].filter(x => x.p === e.p && x.len === e.len && x.ad === e.ad && x.m === e.m).length < max[sk]) this.ins(RB[n], { ...e, ...h, from: rid[mk], pid: sp.pid }); }, E = V6 ? 'OE' : 'O E';
+      for (const mk in reached) {
+        if (mk === sk) continue;
+        const mp = P[mk], states = [...reached[mk].entries()];
+        for (const [st, vk] of states) for (const x of mp.ifs) {
+          const rs = rsrc(st, x.area, mp.abr, sp.abr); if (!rs) continue;
+          for (const y of ad(x.f)) { const len = x.f.kind === 'loop' && !x.pt ? V6 ? 128 : 32 : y.len; put(vk, mk, { p: base(ip2n(y.ip), len), len, src: rs, ad: 110, m: D[vk] + x.cost }); }
+        }
+        const rank = st => st === 'in0' || st.startsWith('n:') ? 0 : 1, ranked = states.map(([st, vk]) => ({ r: rank(st), d: D[vk], vk })).sort((a, b) => a.r - b.r || a.d - b.d), best = ranked[0], bestVks = ranked.filter(x => x.r === best.r && x.d === best.d).map(x => x.vk);
+        const s = mp.s, rb = (rbCache[mp.n] ||= this.ribBase(mp.n, v)), ex = (tail, df, d0) => { const M = +(/ metric (\d+)/.exec(tail || '')?.[1] ?? df), t = / metric-type 1/.test(tail || '') ? 1 : 2; return { t, m: t === 1 ? M + d0 : M, fm: d0 }; };
+        const df = this.L(s, /^default-information originate( always)?(.*)$/); if (df && (df[1] || rb.some(e => !e.len) || !V6 && this.bgpT[mp.n]?.some(e => !e.len && !e.ib && e.best))) for (const vk of bestVks) { const x = ex(df[2], 1, D[vk]); put(vk, mk, { p: V6 ? 0n : 0, len: 0, src: (V6 ? 'OE' : 'O*E') + x.t, ad: 110, m: x.m, fm: x.fm }); }
+        for (const w of ['static', 'connected']) { const rd = this.L(s, new RegExp('^redistribute ' + w + '(.*)$')); if (rd) for (const vk of bestVks) { const x = ex(rd[1], 20, D[vk]); for (const e of rb) if (e.len && e.src === (w === 'static' ? 'S' : 'C') && !mp.ifs.some(x => x.f.n === e.ifn && w === 'connected')) put(vk, mk, { p: e.p, len: e.len, src: E + x.t, ad: 110, m: x.m, fm: x.fm }); } }
       }
     }
   }
   /* DR и BDR. Роли помнит rt.dr: пришедший позже с большим приоритетом никого не вытесняет, пока процесс не перезапустят */
   elect(O, NB, rid, v) {
-    const R = this.rt.dr ||= {}, key = x => v + '|' + x.f.dev + '|' + x.f.n, seen = new Set(), live = new Set(), best = L => L.sort((a, b) => b.pri - a.pri || ip2n(rid[b.f.dev]) - ip2n(rid[a.f.dev]))[0];
+    const ridOf = x => rid[x.f.dev + '|' + x.pid] || rid[x.f.dev];
+    const R = this.rt.dr ||= {}, key = x => v + '|' + x.f.dev + '|' + x.f.n, seen = new Set(), live = new Set(), best = L => L.sort((a, b) => b.pri - a.pri || ip2n(ridOf(b)) - ip2n(ridOf(a)))[0];
     for (const n in O) for (const x of O[n]) {
       if (x.pt || x.f.kind === 'loop' || seen.has(x)) continue; const G = [x]; seen.add(x); if (!x.pas) for (const y of G) for (const e of NB[y.f.dev]) if (e.a === y && !e.b.pt && /^(FULL|EXSTART)$/.test(e.st) && !seen.has(e.b)) { seen.add(e.b); G.push(e.b); }
       const C = G.filter(y => y.pri > 0), was = r => C.filter(y => R[key(y)] === r); let d = best(was('DR')), b = best(was('BDR').concat(was('DR')).filter(y => y !== d)); if (!d) { d = b || best(C.slice()); b = b === d ? null : b; } if (!b) b = best(C.filter(y => y !== d));
@@ -1107,8 +1172,8 @@ class Net {
     }
   }
   vpnHop(n, r, p) {
-    const c = this.vpn[n]; if (c) { if (p.dst === c.host || c.split && !c.split.some(([a, w]) => band(ip2n(p.dst), (~w) >>> 0) === a)) return null; if (p.src === c.out) p.src = c.ip; return { nx: c.sf, out: { src: c.out, dst: c.host } }; }
-    if (r.ifn.startsWith('Virtual-Access')) for (const x in this.vpn) if (this.vpn[x].srv === n && this.vpn[x].ip === p.dst) return { nx: this.vpn[x].cf, out: { src: this.vpn[x].host, dst: this.vpn[x].out } }; return null;
+    const c = this.vpn[n]; if (c) { if (p.dst === c.host || c.split && !c.split.some(([a, w]) => band(ip2n(p.dst), (~w) >>> 0) === a)) return null; if (p.src === c.out) p.src = c.ip; return { nx: c.sf, out: { src: c.out, dst: c.host, mtu: c.sf.ipmtu } }; }
+    if (r.ifn.startsWith('Virtual-Access')) for (const x in this.vpn) if (this.vpn[x].srv === n && this.vpn[x].ip === p.dst) return { nx: this.vpn[x].cf, out: { src: this.vpn[x].host, dst: this.vpn[x].out, mtu: this.vpn[x].sf.ipmtu } }; return null;
   }
   /* АТС телефона: задана на нём или пришла в опции 150 (адрес) либо 66 (имя или адрес) */
   pbx(n) { const p = this.d[n].pc; if (p.pbx) return p.pbx; if (!p.tftp) return ''; const o = this.lease[n]?.opt || {}; return (o[150] || '').split(' ')[0] || o[66] && this.resolve(n, o[66]).ip || ''; }
