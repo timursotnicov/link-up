@@ -386,6 +386,7 @@ class Net {
     let again = 0;
     for (const n in this.d) for (const f of this.l3[n]) if (f.kind === 'tun' && f.up && f.tdst) { const r = this.look(n, f.tdst); if (r && r.ifn === f.n) { this.rec[n + '|' + f.n] = 1; again = 1; } }
     if (again) run(); if (fx.trk) this.tracks(run, h0);
+    if (Object.keys(this.bas).length || this.rt.sessions) this.bgpStats();
     if (fx.dx) { this.dxRun(); this.bc = {}; }
     this.dhcp(); if (fx.air && this.airRun) { this.airRun(); this.bc = {}; this.dhcp(1); } if (fx.vpn) this.vpnRun(); if (this.v6) this.auto6();
   }
@@ -560,6 +561,16 @@ class Net {
   ttl0(n) { const d = this.d[n]; return !d.pc ? 255 : d.t === 'p' && !this.b.dev[n].os ? 128 : 64; }
   fwd(n, p, sess = [], inF = null, depth = 0, clear = false) {
     p = { ...p }; const hops = [], path = [n], srcs = []; let slow = 0, crc = 0; const no = (why, at, x) => ({ ok: false, why, at, hops, path, srcs, p, inF, mute: !!inF && !!this.L(inF.s, /^no ip unreachables$/), ...x });
+    if (this.live && !inF && this.d[n].pc && !this.tst && !p.cap) {
+      const port = this.peer[n + '|Ethernet0'];
+      if (port && this.sw(port.d) && this.psDrop(port.d, port.i, n)) {
+        const cfg = this.isec(port.d, port.i);
+        if (this.L(cfg, /^switchport port-security$/) && this.L(cfg, /^switchport port-security violation restrict$/) && this.psOver(port.d, port.i, n)) {
+          const counts = this.rt.violations ||= {}, key = port.d + '|' + port.i;
+          counts[key] = (counts[key] || 0) + this.live;
+        }
+      }
+    }
     if (depth > 3) return no('loop', n); const v6 = is6(p.dst);
     for (let k = 0; k < (p.ttl ? 300 : 16); k++) {
       const d = this.d[n];
@@ -915,6 +926,25 @@ class Net {
     }
     this.bgpT = T; this.bas = A;
   }
+  /* Считаем изменения после сходимости, а не на промежуточных проходах SPF. */
+  bgpStats() {
+    const T = this.bgpT, prev = this.rt.sessions || {}, tables = this.rt.bgpTables ||= {};
+    this.rt.sessions = {};
+    const signature = entries => entries.map(e => [e.p, e.len, e.nh, e.path, e.best].join('/')).sort().join(';');
+    for (const n in this.bas) {
+      const table = signature(T[n]), prior = tables[n];
+      if (prior?.table !== table) tables[n] = { table, version: (prior?.version || 0) + 1 };
+      for (const x of this.bn[n]) {
+        const key = n + '|' + x.ip, old = prev[key], up = x.r.st === 'Established';
+        const rx = up ? signature(T[n].filter(e => e.from === x.r.m)) : '';
+        const tx = up ? signature(T[x.r.m].filter(e => e.from === n)) : '';
+        const s = this.rt.sessions[key] = old?.up === up && old.as === x.as ? old : { up, as: x.as, since: Date.now(), sent: 0, recv: 0 };
+        if (up && s.rx !== rx && (rx || s.rx)) s.recv++;
+        if (up && s.tx !== tx && (tx || s.tx)) s.sent++;
+        s.rx = rx; s.tx = tx;
+      }
+    }
+  }
 
   /* ---------- DHCP ---------- */
   dopt(s) { const g = re => this.L(s, re)?.[1], o = {}; if (!s) return o; for (const l of s.l) { const m = /^option (\d+) (?:ip|hex|ascii) (.+)$/.exec(l); if (m) o[m[1]] = m[2].replace(/"/g, ''); } return { gw: g(/^default-router (\S+)/), dns: g(/^dns-server (.+)/), dom: g(/^domain-name (\S+)/), opt: o }; }
@@ -930,7 +960,7 @@ class Net {
   renew(n) { delete this.d[n].rel; for (const m in this.d) { delete this.d[m].clc; delete this.d[m].clb?.[n]; } this.dirty = 1; }
   excl(n) { return this.d[n].g.map(l => /^ip dhcp excluded-address (\S+)(?: (\S+))?/.exec(l)).filter(Boolean).map(m => [ip2n(m[1]), ip2n(m[2] || m[1])]); }
   /* rt.gh: сколько чужих телефонов прошло через пул за месяц. Чем длиннее аренда, тем больше адресов занято; уже выданные аренды живут, пока их не сбросят */
-  dlease(n, name) { const m = this.L(this.sec(n, 'ip dhcp pool ' + name), /^lease (\S+)(?: (\d+))?/); return !m ? 24 : m[1] === 'infinite' ? 1e6 : +m[1] * 24 + +(m[2] || 0); }
+  dlease(n, name) { const m = this.L(this.sec(n, 'ip dhcp pool ' + name), /^lease (\S+)(?: (\d+))?(?: (\d+))?/); return !m ? 24 : m[1] === 'infinite' ? 1e6 : +m[1] * 24 + +(m[2] || 0) + (m[3] || 0) / 60; }
   dsize(n, p) { let e = 0, at = p.p + 1; const top = p.p + 2 ** (32 - p.len) - 2; for (const [a, b] of this.excl(n).sort((a, b) => a[0] - b[0])) { const lo = Math.max(a, at), hi = Math.min(b, top); if (hi >= lo) { e += hi - lo + 1; at = hi + 1; } } for (const c of new Set([...Object.keys(this.rt.conf?.[n] || {}), ...(this.rt.sq?.[n] || [])])) { const x = ip2n(c); if (x > p.p && x <= top && !this.excl(n).some(r => x >= r[0] && x <= r[1])) e++; } return top - p.p - e; }
   dneed(n, p) { const g = this.rt.gh?.[n]; if (!g || ip2n(g.net) !== p.p) return 0; const h = this.dlease(n, p.name); return Math.round(g.n * (h >= 168 ? 1 : h >= 24 ? .4 : .12)); }
   dheld(n, p) { const g = this.rt.gh?.[n]; return !g || ip2n(g.net) !== p.p ? 0 : g.old ? g.n : this.dneed(n, p); }
@@ -948,10 +978,10 @@ class Net {
         else for (const l of g.s.l) { const h = !srv && /^ip helper-address (\S+)/.exec(l); if (!h) continue; const a = this.fwd(g.dev, { src: g.ip, dst: h[1], proto: 'udp', sport: 67, dport: 67 }); if (a.ok && this.fwd(a.dev, { src: h[1], dst: g.ip, proto: 'udp', sport: 67, dport: 67 }).ok && pool(a.dev)) { srv = a.dev; sip = h[1]; } }
         if (!srv) continue;
         const bad = path.find(s => this.gl(s.sw, /^ip dhcp snooping$/) && this.d[s.sw].g.some(l => { const m = /^ip dhcp snooping vlan (\S+)/.exec(l); return m && vlist(m[1]).has(s.v); }) && !this.L(this.pcfg(s.sw, s.i), /^ip dhcp snooping trust$/));
-        if (!bad && this.b.opt82 && this.op82(f, g, srv)) { this.dfail[n] = 'opt82'; continue; }
+        if (!bad && this.op82(f, g, srv)) { this.dfail[n] = 'opt82'; continue; }
         if (bad) { this.dfail[n] = 'snoop'; (this.drops ||= {})[bad.sw + '|' + bad.i] = 1; continue; }
         const p = pool(srv), h = this.mine(srv, n, p), ip = h ? h.ip : this.dcrowd(srv, p, used) ? null : this.freeIp(srv, p, used, st); if (!ip) { this.dfail[n] = 'full'; continue; }
-        used.add(ip); if (this.d[n].rel) { this.dfail[n] = 'rel'; break; } (this.lvia ||= {})[n] = g; this.lease[n] = { ip, len: p.len, gw: h?.gw || p.gw, dns: h?.dns || p.dns, srv, sip, dom: h?.dom || p.dom, opt: { ...p.opt, ...h?.opt }, ...(h ? { man: h.name } : {}) }; f.ip = ip; f.len = p.len; delete this.dfail[n]; break;
+        used.add(ip); if (this.d[n].rel) { this.dfail[n] = 'rel'; break; } (this.lvia ||= {})[n] = g; this.lease[n] = { ip, hours: this.dlease(srv, h && this.L(this.sec(srv, 'ip dhcp pool ' + h.name), /^lease /) ? h.name : p.name), len: p.len, gw: h?.gw || p.gw, dns: h?.dns || p.dns, srv, sip, dom: h?.dom || p.dom, opt: { ...p.opt, ...h?.opt }, ...(h ? { man: h.name } : {}) }; f.ip = ip; f.len = p.len; delete this.dfail[n]; break;
       }
       if (!f.ip && !this.d[n].rel) { f.apipa = '169.254.' + (this.d[n].idx * 37 % 254 + 1) + '.' + (this.d[n].idx * 91 % 254 + 1); }
     }
@@ -989,7 +1019,7 @@ class Net {
   /* пробы идут по готовым маршрутам, поэтому сначала все живы, потом упавшие меняют HSRP и маршруты. Упавшая в этом же расчёте не оживает: иначе она прыгала бы, как в жизни прыгает проба через запасной канал */
   tracks(run, was) {
     for (let k = 0; k < 4; k++) {
-      const T = this.trk ||= {}; let ch = 0; for (const n in this.d) if (!this.d[n].pc) for (const s of this.secs(n, /^track /)) { const w = s.h.split(' '), key = n + '|' + w[1]; if (w[2] !== 'ip' || T[key] === false) continue; const ok = w[3] === 'sla' ? this.slaOk(n, w[4]) : (r => !!r && r.len === m2l(w[5]))(this.look(n, w[4])); if (!ok) { T[key] = false; ch = 1; } }
+      const T = this.trk ||= {}; let ch = 0; for (const n in this.d) if (!this.d[n].pc) for (const s of this.secs(n, /^track /)) { const w = s.h.split(' '), key = n + '|' + w[1]; if (w[2] !== 'ip' || T[key] === false) continue; const ok = w[3] === 'sla' ? this.slaOk(n, w[4]) : this.rib[n].some(r => r.p === ip2n(w[4]) && r.len === m2l(w[5])); if (!ok) { T[key] = false; ch = 1; } }
       if (!ch) return; this.rt.hsrp = { ...was }; this.hs(); this.wait = {}; run();
     }
   }
@@ -1019,7 +1049,7 @@ class Net {
   groupTry(n, g, user, pass, mab) { for (const x of this.group(n, g)) { const r = this.srvTry(n, x, user, pass, mab); if (r.r !== 'dead') return { ...r, srv: x, p: x.p }; } return { r: 'dead' }; }
   /* методы списка: [['group', имя], ['local'], ...]. undefined: списка нет */
   methods(n, kind, list) {
-    const w = kind === 'exec' ? 'authorization exec' : kind === 'net' ? 'authorization network' : 'authentication ' + kind, m = this.gl(n, new RegExp(`^aaa ${w} ${String(list || 'default').replace(/[^\w-]/g, '.')} (.+)$`)); if (!m) return kind === 'login' ? [['local']] : undefined;
+    const w = kind === 'exec' ? 'authorization exec' : kind === 'net' ? 'authorization network' : 'authentication ' + kind, m = this.gl(n, new RegExp(`^aaa ${w} ${String(list || 'default').replace(/[^\w-]/g, '.')} (.+)$`)); if (!m) return kind === 'login' ? list && list !== 'default' ? [] : [['local']] : undefined;
     const t = m[1].split(' '), o = []; while (t.length) { const x = t.shift(); o.push(x === 'group' ? ['group', t.shift()] : [x]); } return o;
   }
   userOf(n, u) { const m = this.gl(n, new RegExp(`^username ${String(u).replace(/[^\w-]/g, '.')} (?:privilege (\\d+) )?(?:secret|password) (.+)$`)); return m && { priv: +(m[1] || 1), pw: m[2] }; }

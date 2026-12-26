@@ -50,11 +50,14 @@ const v6 = (o = {}) => mk({
   A: { t: 'p', pc: { ip: '10.0.1.10', len: 24, gw: '10.0.1.1', dns: '10.0.99.80' } }, M: { t: 'p', os: 'mac', pc: { ip: '10.0.1.11', len: 24, gw: '10.0.1.1', dns: '10.0.99.80' } }, U: { t: 'p', os: 'linux', pc: { ip: '10.0.1.12', len: 24, gw: '10.0.1.1', dns: '10.0.99.80' } }, W: { t: 'v', pc: { ip: '10.0.99.80', len: 24, gw: '10.0.99.1', ip6: '2001:db8:99::80/64', gw6: '2001:db8:99::1' } }, SW: { t: 's', cfg: o.sw || '' }, KIT: { t: 'r', cfg: o.kit || 'interface Gi0/0\n shutdown' }
 }, [['A', '', 'SW', 'Fa0/1'], ['M', '', 'SW', 'Fa0/2'], ['U', '', 'SW', 'Fa0/3'], ['KIT', 'Gi0/0', 'SW', 'Fa0/9'], ['R1', 'Gi0/0', 'SW', 'Gi0/1'], ['R1', 'Gi0/1', 'R2', 'Gi0/1'], ['W', '', 'R2', 'Gi0/0']], { svc: { W: [80, 443] }, dns: { '10.0.99.80': { 'www.x.example': ['10.0.99.80', '2001:db8:99::80'], 'six.x.example': '2001:db8:99::80', 'shop.x.example': 'www.x.example', '10.0.99.80': 'www.x.example', '2001:db8:99::80': 'www.x.example' } } });
 {
+  { const z = v6(), wire = CAP.wire(z.net), session = wire.open('A|Ethernet0');
+    z.g('A','curl https://[2001:db8:99::80]'); wire.close(session);
+    ok('IPv6 curl 443', CAP.mark(session.ev).some(f => f.tcp?.dp === 443)); }
   const x = v6(); ok('SLAAC и шлюз из RA', x.t('pfx', 'A', '2001:db8:10::/64', 'slaac') && x.t('only', 'A', '2001:db8:10::/64') && x.t('gw6', 'A', 'R1')); ok('ping6, web6, web4', x.t('ping6', 'A', 'W') && x.t('web6', 'A', 'www.x.example') && x.t('web4', 'A', 'www.x.example') && x.t('web', 'A', 'six.x.example')); ok('литерал в старых проверках', x.t('ping', 'A', '2001:db8:99::80') && x.t('tcp', 'A', '2001:db8:99::80', 443) && x.t('deny', 'A', '2001:db8:99::80', 25) !== undefined);
   let o = x.g('R1', 'show run'); ok('адреса заглавными', /^ ipv6 address 2001:DB8:10::1\/64$/m.test(o) && /^ ipv6 address FE80::1 link-local$/m.test(o) && /^ipv6 route ::\/0 GigabitEthernet0\/1 FE80::2$/m.test(o), o);
   o = x.g('R1', 'show ipv6 route'); ok('show ipv6 route', /^S {3}::\/0 \[1\/0\]\n {5}via FE80::2, GigabitEthernet0\/1$/m.test(o) && /^C {3}2001:DB8:10::\/64 \[0\/0\]\n {5}via GigabitEthernet0\/0, directly connected$/m.test(o) && /^L {3}FF00::\/8/m.test(o), o); ok('show ipv6 int brief', /GigabitEthernet0\/0 {5}\[up\/up\]\n {4}FE80::1\n {4}2001:DB8:10::1/.test(x.g('R1', 'show ipv6 interface brief')), x.g('R1', 'show ipv6 interface brief')); ok('соседи', /^FE80::2 +\d+ [\da-f.]{14} +(STALE|REACH) +Gi0\/1$/m.test(x.g('R1', 'show ipv6 neighbors')), x.g('R1', 'show ipv6 neighbors'));
   for (const c of ['show ipv6 interface', 'show ipv6 interface gi0/0', 'show ipv6 protocols', 'show ipv6 route static', 'show ipv6 route connected', 'show ipv6 route summary', 'show ipv6 route 2001:db8:99::80']) ok(c, x.g('R1', c).length > 30);
-  ok('ping с роутера', /!!!!!/.test(x.g('R1', 'ping 2001:db8:99::80')) && /!!!!!/.test(x.g('R1', 'ping ipv6 2001:db8:99::80')) && /2001:DB8:99::80/.test(x.g('R1', 'traceroute 2001:db8:99::80'))); x.g('R1', 'ping fe80::2'); ok('LLA спрашивает порт', /Output Interface/.test(x.net && x.g('R1', '')) || 1);
+  ok('ping с роутера', /!!!!!/.test(x.g('R1', 'ping 2001:db8:99::80')) && /!!!!!/.test(x.g('R1', 'ping ipv6 2001:db8:99::80')) && /2001:DB8:99::80/.test(x.g('R1', 'traceroute 2001:db8:99::80'))); const linkCli = new S.Cli(x.net, 'R1'); linkCli.run('ping fe80::2'); ok('LLA спрашивает порт', /Output Interface/.test(linkCli.prompt()) && !!linkCli.ask);
   o = x.g('A', 'ipconfig'); ok('ipconfig', /Temporary IPv6 Address[ .]+: 2001:db8:10:/.test(o) && /Link-local IPv6 Address[ .]+: fe80::.+%5/.test(o) && /Default Gateway[ .]+: fe80::1%5\n +10\.0\.1\.1/.test(o), o); ok('ping -6, ping -4', /Reply from 2001:db8:99::80: time/.test(x.g('A', 'ping -6 www.x.example')) && /Reply from 10\.0\.99\.80/.test(x.g('A', 'ping -4 www.x.example')) && /tracert|Tracing/.test(x.g('A', 'tracert -6 www.x.example'))); ok('netsh', /fe80::1 .*Router/.test(x.g('A', 'netsh interface ipv6 show neighbors')), x.g('A', 'netsh interface ipv6 show neighbors'));
   ok('macOS', /bytes from 2001:db8:99::80, icmp_seq=0/.test(x.g('M', 'ping6 -c 2 www.x.example')) && /autoconf temporary/.test(x.g('M', 'ifconfig en0')) && /2001:db8:99::80/.test(x.g('M', 'dig AAAA www.x.example')) && /fe80::1%en0/.test(x.g('M', 'ndp -an')) && /2001:db8:12::2/.test(x.g('M', 'traceroute6 www.x.example'))); ok('Linux', /default via fe80::1 dev/.test(x.g('U', 'ip -6 route')) && /router REACHABLE/.test(x.g('U', 'ip -6 neigh')) && /temporary dynamic/.test(x.g('U', 'ip -6 addr')) && / 0% packet loss/.test(x.g('U', 'ping -6 -c 2 www.x.example')));
   x.g('M', 'networksetup -setv6manual Ethernet 2001:db8:10::77 64 fe80::1'); ok('статика в macOS', x.t('addr', 'M', '2001:db8:10::77') && x.t('web6', 'M', 'www.x.example')); x.g('U', 'sudo nmcli con mod "Wired connection 1" ipv6.addresses 2001:db8:10::88/64 ipv6.gateway 2001:db8:10::1 ipv6.method manual'); ok('профиль ещё не включён', !x.t('addr', 'U', '2001:db8:10::88')); x.g('U', 'sudo nmcli con up "Wired connection 1"'); ok('статика в Linux', x.t('addr', 'U', '2001:db8:10::88') && x.t('ping6', 'U', 'W')); x.g('A', 'netsh interface ipv6 set address "Ethernet" 2001:db8:10::99/64'); ok('статика в Windows', x.t('pfx', 'A', '2001:db8:10::/64', 'static'));
@@ -288,10 +291,23 @@ const s7 = (o = {}) => mk({
 }
 {
   /* #8 & #10: раздельные OSPF/BGP RID и сходимость BGP независимо от порядка устройств */
+  const tracked = mk({ R: { t: 'r', cfg: 'ip route 10.2.0.0 255.255.255.0 Null0\nip route 10.2.0.0 255.255.255.128 Null0\ntrack 1 ip route 10.2.0.0 255.255.255.0 reachability' } }, []);
+  ok('track sees exact /24 behind /25', tracked.net.S.trkSt('R', 1) === true);
+  tracked.g('R','conf t; no ip route 10.2.0.0 255.255.255.0 Null0; end');
+  ok('track loses /24 despite /25', tracked.net.S.trkSt('R', 1) === false);
   const b1 = mk({
     R1: { t: 'r', cfg: I('Loopback0', '10.1.1.1 255.255.255.255') + I('Gi0/0', '10.0.12.1 255.255.255.252') + 'router ospf 1\n router-id 9.9.9.9\nrouter bgp 65001\n neighbor 10.0.12.2 remote-as 65002\n network 10.1.1.1 mask 255.255.255.255\n' },
     R2: { t: 'r', cfg: I('Loopback0', '10.2.2.2 255.255.255.255') + I('Gi0/0', '10.0.12.2 255.255.255.252') + 'router bgp 65002\n neighbor 10.0.12.1 remote-as 65001\n' }
   }, [['R1', 'Gi0/0', 'R2', 'Gi0/0']]);
+  const summary = b1.g('R1','show ip bgp summary');
+  ok('BGP summary', /TblVer +InQ +OutQ/.test(summary) && /00:00:0\d/.test(summary), summary);
+  const bgKey = 'R1|10.0.12.2';
+  b1.net.rt.sessions[bgKey].since = 1234;
+  b1.net.test({ c: ['alt','R1|Gi0/0',['ping','R1','10.0.12.2']] });
+  ok('alt preserves BGP session', b1.net.rt.sessions[bgKey].since === 1234);
+  b1.g('R1','conf t; int gi0/0; shutdown; end');
+  b1.g('R1','conf t; int gi0/0; no shutdown; end');
+  ok('real flap resets BGP session', /00:00:0\d/.test(b1.g('R1','show ip bgp summary')));
   ok('#8 OSPF router-id не подменяет BGP RID', /identifier 10\.1\.1\.1/.test(b1.g('R1', 'show ip bgp summary')) && b1.net.rid('R1') === '9.9.9.9' && b1.net.brid('R1') === '10.1.1.1');
   b1.g('R1', 'conf t; router bgp 65001; bgp router-id 7.7.7.7; end');
   ok('#8 bgp router-id обновляет только BGP RID', /identifier 7\.7\.7\.7/.test(b1.g('R1', 'show ip bgp summary')) && /local router ID is 7\.7\.7\.7/.test(b1.g('R1', 'show ip bgp')) && /\(7\.7\.7\.7\)/.test(b1.g('R1', 'show ip bgp 10.1.1.1')) && b1.net.rid('R1') === '9.9.9.9');

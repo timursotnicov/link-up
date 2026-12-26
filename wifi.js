@@ -58,7 +58,19 @@ Object.assign(N, {
   airScan(place) { const o = []; for (const a of this.aps()) for (const b of BND) { const s = this.sig(a, place, b); if (s !== null && s >= -95) for (const q of this.offers(a, b)) o.push({ ...q, s }); } return o; },
   airRun() {
     this.wM = {}; this.aR = {}; this.ajo = {}; this.rfs = this.rfOf(); this.air = {};
-    for (const a of this.aps()) { let j = this.capJoin(a); if (!j.up) { const f = this.l3[a][0], w = f.up && f.ip && Object.keys(this.d).find(x => { if (!this.d[x].wlc) return false; const c = this.wcfg(x), s = c.ST[c.A[this.apm(a)]?.stag]; return s && !s.local; }); if (w) j = { ...j, was: j.st, st: 'standalone', alone: 1, up: 1, wlc: w }; } this.ajo[a] = j; }
+    this.rt.joined ||= {};
+    for (const a of this.aps()) {
+      let j = this.capJoin(a);
+      const f = this.l3[a][0], w = j.up ? j.wlc : this.rt.joined[a] || this.b.dev[a].joinedBefore;
+      if (f.up && f.ip && this.d[w]?.wlc) {
+        const c = this.wcfg(w), site = c.ST[this.tags(a, w).s], fx = site && !site.local && c.F[site.flex], p = this.peer[a + '|Ethernet0'];
+        if (fx && p && this.sw(p.d) && this.mode(p.d, p.i) === 'trunk' && this.nat1(p.d, p.i) !== fx.native) {
+          j = { st: 'noip', wlc: w }; f.ip = null; delete this.lease[a];
+        } else if (j.up) this.rt.joined[a] = w;
+        else if (site && !site.local) j = { ...j, was: j.st, st: 'standalone', alone: 1, up: 1, wlc: w };
+      }
+      this.ajo[a] = j;
+    }
     this.rrm(); for (const n in this.d) if (this.d[n].wifi) { const r = this.air[n] = this.assoc(n), f = this.l3[n][0]; f.up = !!r.ok; }
   },
   /* к чему и как подключился клиент */

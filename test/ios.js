@@ -68,4 +68,22 @@ for (const c of ['show vtp status', 'show spanning-tree summary', 'show errdisab
   const m = mkT('ip access-list extended F\n deny icmp any any\n permit ip any any\n');
   ok('#24 IOS traceroute режется UDP 33434-33534 без дублирования hop', /^  1 10\.0\.12\.2 !A/m.test(u) && !/^  2 /m.test(u), u);
   ok('#24 IOS traceroute проходит при deny icmp на транзите', /^  1 10\.0\.12\.2 /m.test(m) && /^  2 10\.0\.23\.2 /m.test(m), m); }
+{
+  const { go } = B(), r = cmd => go('R1', cmd);
+  ok('physical /32', /Bad mask/.test(r('conf t; int gi0/1; ip address 10.1.1.1 255.255.255.255')));
+  ok('loopback /32', /10\.1\.1\.1/.test(r('int lo1; ip address 10.1.1.1 255.255.255.255; end; show ip int brief')));
+  ok('half at 1000', /half/i.test(r('conf t; int gi0/1; speed 1000; duplex half')));
+  ok('1000 after half', /half/i.test(r('no speed; duplex half; speed 1000')));
+  ok('transport order', /transport input ssh telnet/.test(r('exit; line vty 0 4; transport input ssh telnet; end; show run')));
+  go('SW1', 'conf t; int gi0/4; switchport mode access; switchport port-security; end');
+  go('A', 'ping 10.0.0.11');
+  ok('dynamic secure', /SecureDynamic +Gi0\/4/.test(go('SW1','show port-security address')) && /Total MAC Addresses +: 1/.test(go('SW1','show port-security interface gi0/4')));
+  go('SW1', 'conf t; int gi0/4; switchport port-security violation restrict; switchport port-security mac-address 0000.0000.1111; end');
+  const violations = () => +/Violation Count +: (\d+)/.exec(go('SW1','show port-security interface gi0/4'))[1];
+  const prior = violations(); go('A','ping -n 2 10.0.0.11');
+  ok('restrict counts traffic only', violations() === prior + 2 && violations() === prior + 2);
+  ok('windows routes', /0\.0\.0\.0 +0\.0\.0\.0 +10\.0\.0\.1 +10\.0\.0\.10/.test(go('A','route print')));
+  r('conf t; class-map A; exit; class-map B; exit; policy-map BAD; class A; priority percent 80; class B; bandwidth percent 60; end');
+  ok('QoS >100', /exceeds/.test(r('conf t; int gi0/1; service-policy output BAD')));
+}
 console.log(bad ? 'ошибок ' + bad : 'всё сошлось'); process.exit(bad ? 1 : 0);

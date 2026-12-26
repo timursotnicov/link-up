@@ -12,6 +12,12 @@ function lab(dev = {}, links = [], cfg = {}, svc = {}) {
 }
 const is = (L, re) => L.filter(f => re.test(f.info)), fl = L => L.filter(f => f.tcp).map(f => f.tcp.fl).join(' ');
 let t = lab(), L, M, o;
+for (const opt of ['-n 2', '/n 12', '-n 1', '-n 21']) {
+  const frames = lab().cap('A','A','ping ' + opt + ' 10.0.0.11'), k = +opt.split(' ')[1];
+  ok('ping ' + opt, k > 20 ? !frames.length && /Bad value/.test(frames.o) : frames.filter(f => f.icmp?.type === 8).length === k && frames.o.includes('Sent = ' + k), frames.o);
+}
+{ const x = lab({ A: PC(10, { dom: 'test' }) }), frames = x.cap('A','A','ping shop');
+  ok('DNS suffix', frames.some(f => f.dns?.q === 'shop.test') && frames.some(f => f.icmp?.type === 0), frames); }
 
 /* ARP */
 L = t.cap('A', 'A', 'ping 10.0.0.77'); ok('ARP без ответа: только запросы, IP-пакетов нет', L.length >= 3 && L.every(f => f.arp?.op === 1 && f.dst === 'ffff.ffff.ffff') && L[1].t >= 1 && /Destination host unreachable/.test(L.o), L); ok('строка и длина ARP-запроса', L[0].info === 'Who has 10.0.0.77? Tell 10.0.0.10' && L[0].len === 42 && L[0].proto === 'ARP' && L[0].ends[1] === 'Broadcast', L);

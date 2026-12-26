@@ -36,7 +36,6 @@ const RADC = mab => ({ cl: { '10.60.30.5': 'Chalk-key-5' }, users: { gail: 'Ledg
   who: { n: 'Наоми', r: 'ведёт облачные технологии и отвечает за компьютерный класс' },
   done: 'Класс, учебная часть, портал и мастерские живут на двух видах адресов сразу. Снаружи виден только портал, чужой роутер в розетке класса никого не сбивает, а Wi-Fi есть и в читальном зале, и у сварочного робота.',
   net: {
-    opt82: 1,
     svc: { SRV: [22, 443, 445], LAB: [3389], OFFICE: [3389], '2001:db8:c10d::20': [22, 443], '198.51.100.110': [80, 443], '2001:db8:b00c::10': [80, 443], '8.8.8.8': [53] },
     dns: { '10.60.30.10': { 'lab.cloud.example': '2001:db8:c10d::20', 'library.example': ['198.51.100.110', '2001:db8:b00c::10'], 'portal.millriver.example': '10.60.30.10' } },
     dev: {
@@ -198,7 +197,7 @@ interface FastEthernet0/1
 interface GigabitEthernet0/1
  description R2
  switchport mode trunk` },
-      'AP-SHOP': { t: 'n', ap: 1, lap: 1, model: 'C9120AXI-B', x: 95, y: 65, label: 'Над роботом', at: 8, pc: { dhcp: 1 } },
+      'AP-SHOP': { t: 'n', joinedBefore: 'WLC', ap: 1, lap: 1, model: 'C9120AXI-B', x: 95, y: 65, label: 'Над роботом', at: 8, pc: { dhcp: 1 } },
       ROBO: { t: 'p', x: 95, y: 84, label: 'Ноутбук у робота', at: 8, wifi: { band: 'both', wpa3: 1 }, pc: { dhcp: 1, ssid: 'MillRiver', psk: 'Robots-weld-2026', at: 'shop' } },
       PRNT: { t: 'n', x: 16, y: 5, label: 'Принтер Гейл', at: 11, pc: { mac: '0021.5a7c.1e40', ip: '10.60.20.15', len: 24, gw: '10.60.20.1', dns: '' } },
       MEET: { t: 'p', x: 84, y: 5, label: 'Гость в переговорной', at: 12, pc: { dhcp: 1 } },
