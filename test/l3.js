@@ -194,6 +194,11 @@ const s7 = (o = {}) => mk({
   ok('#6/#31 HSRP и VRRP с чужой подсетью остаются Init', /Init/.test(x.g('R1', 'show standby brief')) && /Init/.test(x.g('R1', 'show vrrp brief')));
   require('../clients/dc.js');
   const dc = CLIENTS.find(c => c.id === 'dc'), i8 = dc.tasks.findIndex(t => t.id === 'dc-8'), t8 = dc.tasks[i8];
+  const strand = dc.wild.find(t => t.id === 'dc-w15'), ringNet = S.make(dc, strand.at);
+  S.fault(ringNet, strand.apply);
+  const flaps = d => new S.Cli(ringNet, d).run('show logging').split('\n').filter(l => l.includes('MACFLAP'));
+  ok('dc-w15: только принимающие порты', flaps('DSW1').length && !flaps('ASW2').some(l => l.includes('Fa0/24')));
+  S.patch(ringNet, strand.fix); ok('dc-w15: петля ушла', !flaps('DSW1').length);
   const n = S.make(dc, i8); S.fault(n, t8.apply);
   for (const [d, v] of Object.entries({ ...t8.fix, DSW1: t8.fix.DSW1.replace(/ip address 203\.0\.113\.130 255\.255\.255\.224\n?/, '') })) { if (typeof v !== 'string') continue; const q = new S.Cli(n, d); q.priv = 1; for (const l of ['conf t', ...v.split('\n'), 'end']) q.run(l.trim()); }
   ok('#6 dc-8 без IP на DSW1 Vlan30 падает', !n.test({ c: ['hsrp', 'DSW1', 30] }));
@@ -402,6 +407,12 @@ const s7 = (o = {}) => mk({
   require('../clients/pharma.js');
   const ph = CLIENTS.find(c => c.id === 'pharma'), i17 = ph.tasks.findIndex(t => t.id === 'pharma-17'), t17 = ph.tasks[i17];
   const d17 = S.make(ph, i17); S.fault(d17, t17.apply); S.patch(d17, { ...t17.fix, HQ: t17.fix.HQ.replace('decrement 20', 'decrement 10') });
+  const shop = S.make(ph, 5), cash = () => shop.web('K1', '10.10.0.10');
+  ok('pharma-6: сервер теряет ICMP', cash().st === 'big' && cash().r?.why === 'mtu');
+  shop.d.SRV.pc.blockFragNeeded = false; shop.touch();
+  ok('pharma-6: с ICMP работает PMTUD', cash().ok);
+  shop.d.SRV.pc.blockFragNeeded = true; shop.touch(); S.patch(shop, ph.tasks[5].fix);
+  ok('pharma-6: MSS помогает при фильтре', cash().ok);
   ok('#40 pharma-17 с decrement 10: при равенстве Backup не отбирает роль', !d17.test(t17.tests[2]) && d17.test(t17.tests[0]));
   require('../clients/dc.js');
   const dc = CLIENTS.find(c => c.id === 'dc'), i8 = dc.tasks.findIndex(t => t.id === 'dc-8'), t8 = dc.tasks[i8];

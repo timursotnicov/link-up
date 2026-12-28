@@ -3,6 +3,21 @@ globalThis.window = undefined; require('../engine.js'); require('../cli.js'); re
 let bad = 0; const ok = (n, v, x = '') => { if (!v) bad++; if (!v || !show) console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : '\n' + x); };
 const R1 = `hostname R1\nip dhcp excluded-address 10.0.0.1 10.0.0.20\nip dhcp pool LAN\n network 10.0.0.0 255.255.255.0\n default-router 10.0.0.1\n dns-server 10.0.0.5\ninterface GigabitEthernet0/0\n ip address 10.0.0.1 255.255.255.0\ninterface GigabitEthernet0/1\n ip address 192.0.2.1 255.255.255.252\nip route 0.0.0.0 0.0.0.0 192.0.2.2`;
 const mk = (mac = {}, lin = {}, r1 = R1) => { const net = S.make({ net: { svc: { '10.0.0.5': [443] }, dns: { '10.0.0.5': { 'files.example': '10.0.0.5' } }, dev: { R1: { t: 'r', cfg: r1 }, ISP: { t: 'r', lock: 1, cfg: 'hostname ISP\ninterface GigabitEthernet0/1\n ip address 192.0.2.2 255.255.255.252\ninterface Loopback8\n ip address 8.8.8.8 255.255.255.255\nip route 10.0.0.0 255.255.255.0 192.0.2.1' }, SW: { t: 's' }, MAC: { t: 'p', os: 'mac', user: 'dana', pc: { ip: '10.0.0.10', len: 24, gw: '10.0.0.1', dns: '10.0.0.5', ...mac } }, LIN: { t: 'p', os: 'linux', user: 'amit', pc: { ip: '10.0.0.11', len: 24, gw: '10.0.0.1', dns: '10.0.0.5', ...lin } }, SRV: { t: 'v', pc: { ip: '10.0.0.5', len: 24, gw: '10.0.0.1' } }, W: { t: 'p', pc: { dhcp: 1 } } }, links: [['R1', 'Gi0/0', 'SW', 'Gi0/1'], ['R1', 'Gi0/1', 'ISP', 'Gi0/1'], ['MAC', '', 'SW', 'Fa0/1'], ['LIN', '', 'SW', 'Fa0/2'], ['SRV', '', 'SW', 'Fa0/3'], ['W', '', 'SW', 'Fa0/4']] }, tasks: [] }, 0); const T = {}; const go = (d, l) => { const c = T[d] ||= new S.Cli(net, d), o = c.run(l); if (show) console.log(c.prompt() + l + '\n' + o + '\n'); return o; }; go.net = net; go.c = d => (go(d, 'whoami'), T[d]); return go; };
+for (const d of ['MAC', 'LIN', 'W']) {
+  const x = mk(), c = x.c(d), orig = c.prompt();
+  c.run('nslookup'); ok(d + ' nslookup prompt', c.prompt() === '> ');
+  ok(d + ' interactive A', /10\.0\.0\.5/.test(c.run('files.example')) && c.prompt() === '> ');
+  c.run('set type=A'); ok(d + ' A only', /10\.0\.0\.5/.test(c.run('files.example')));
+  c.run('exit'); ok(d + ' exit', c.prompt() === orig);
+}
+{
+  require('../clients/campus.js');
+  const cl = CLIENTS.find(x => x.id === 'campus'), net = S.make(cl, 7);
+  S.fault(net, cl.tasks[7].apply);
+  const c = new S.Cli(net, 'MACBOOK');
+  for (const i of [22, 23]) ok('campus PTR ' + i, c.run('nslookup 10.50.1.' + i).includes(i + '.1.50.10.in-addr.arpa: NXDOMAIN'));
+  ok('macOS en0', c.run('ipconfig getifaddr en0').startsWith('10.50.1.') && !c.run('ipconfig getpacket en9'));
+}
 let g = mk(), o; const has = (n, d, l, ...re) => { const o = g(d, l); ok(n || l, re.every(r => r.test(o)), l + '\n' + o); return o; }, none = (d, l) => { const o = g(d, l); ok(l + ': молча', o === '', o); };
 ok('приглашения', g.c('MAC').prompt() === 'dana@mac ~ % ' && g.c('LIN').prompt() === 'amit@linux:~$ ' && new S.Cli(g.net, 'W').prompt() === 'C:\\>');
 has('', 'MAC', 'ifconfig en0', /^en0: flags=8863<UP,/, /\n\tinet 10\.0\.0\.10 netmask 0xffffff00 broadcast 10\.0\.0\.255\n/, /status: active$/); has('', 'MAC', 'ifconfig', /^lo0:/, /en0:/); has('', 'MAC', 'ipconfig getifaddr en0', /^10\.0\.0\.10$/);

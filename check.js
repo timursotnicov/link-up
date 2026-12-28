@@ -20,4 +20,5 @@ for (const cl of CLIENTS) {
   const L = cl.tasks.length - 1, T = S.checks(cl, L);
   for (const w of cl.wild || []) { n++; const net = S.make(cl, L); S.patch(net, cl.tasks[L].apply); S.patch(net, cl.tasks[L].fix); let b = S.fault(net, w.apply); if (b.length) E(w.id, b.join(' ; ')); const W = T.concat(w.tests || []), f = all(net, W); if (!f.length) E(w.id, 'ничего не ломает'); fuzz(net, w.id); b = S.patch(net, w.fix); const g = all(net, W); if (g.length || b.length) E(w.id, 'ремонт не чинит', g.join('; '), b.join(';')); console.log(w.id.padEnd(14), w.topic.padEnd(34), 'ломается:', f.length + '/' + T.length, f.join('; ')); }
 }
+if (!n) E('нет задач', only);
 console.log(n, 'задач,', bad, 'ошибок'); process.exitCode = bad ? 1 : 0;

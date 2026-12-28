@@ -126,7 +126,7 @@ interface GigabitEthernet0/1
  description HQ
  switchport mode access
  switchport access vlan 10` },
-      SRV: { t: 'v', x: 15, y: 6, label: 'Сервер учёта', pc: { ip: '10.10.0.10', len: 24, gw: '10.10.0.1', dns: '8.8.8.8' } },
+      SRV: { t: 'v', x: 15, y: 6, label: 'Сервер учёта', pc: { largeReply: true, blockFragNeeded: true, ip: '10.10.0.10', len: 24, gw: '10.10.0.1', dns: '8.8.8.8' } },
       OFFICE: { t: 'p', x: 85, y: 6, label: 'Офис штаба', pc: { ip: '10.10.0.51', len: 24, gw: '10.10.0.1', dns: '8.8.8.8' } },
       AP1: { t: 'r', x: 16, y: 65, label: 'Роутер Элм-стрит', cfg: branch('AP1', 1, '198.51.100.2', '198.51.100.1', btun(1, 'ElmStreet-41')) },
       AP2: { t: 'r', x: 50, y: 65, label: 'Роутер Стейшн-роуд', cfg: branch('AP2', 2, '198.51.100.6', '198.51.100.5', btun(2, 'StationRd-77')) },

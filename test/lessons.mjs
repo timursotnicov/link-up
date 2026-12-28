@@ -3,7 +3,7 @@ import { phone, ready, bad, shot, stop, repair, paste, adapter, check } from './
 const p = await phone(390, 700), T = () => p.evaluate(() => ({ i: GAME.T?.i, ok: GAME.T?.ok, closed: GAME.T?.closed })), cyr = async m => { if (process.env.GLANG !== 'en') return; const r = await p.evaluate(() => (document.body.innerText.match(/[^\n]*[а-яё][^\n]*/gi) || []).filter(x => x !== 'Русский')); if (r.length) bad(m, 'кириллица', r[0]); const w = await p.evaluate(() => document.querySelector('#app').scrollWidth > innerWidth + 1); if (w) bad(m, 'шире экрана'); };
 await shot(p, 't0'); await cyr('дом'); if (await p.locator('.first button').count() !== 3) bad('нет знакомства'); await p.click('.first [data-go=learn]'); await p.waitForSelector('.tk'); await shot(p, 'tl'); await cyr('уроки');
 const ids = await p.evaluate(() => LESSONS.map(l => l.id));
-for (const how of ['type', 'show']) for (const id of ids) {
+for (const how of process.env.HOW ? [process.env.HOW] : ['type', 'show']) for (const id of ids) {
   await p.evaluate(() => location.hash = 'learn'); await p.waitForSelector(`[data-act="lgo:${id}"]`); await p.click(`[data-act="lgo:${id}"]`); await p.waitForSelector('[data-act^=lrun]'); await cyr(id); if (how === 'type') await p.screenshot({ path: `/tmp/ui/r-${id}.png`, fullPage: true }); await p.click('[data-act^=lrun]'); await p.waitForFunction(() => GAME.T?.L && document.querySelector('#les .lh')); 
   const S = await p.evaluate(id => LESSONS.find(l => l.id === id).steps, id);
   for (let i = 0; i < S.length; i++) {
@@ -18,6 +18,7 @@ for (const how of ['type', 'show']) for (const id of ids) {
   }
   await p.waitForSelector('#sheet .score'); if (how === 'type' && id === 'addr') await shot(p, 's-end');
 }
+if (process.env.HOW !== 'show') {
 /* короткая запись засчитывается */
 await p.evaluate(() => GAME.open('lesson', 'vlan')); await p.waitForFunction(() => GAME.T?.L && GAME.T.i === 0 && !GAME.T.closed && document.querySelector('#les .lh')); await paste(p, 'sh mac add\n'); if (!(await T()).ok) bad('сокращение не засчитано');
 /* план и разбор в сюжете */
@@ -29,4 +30,5 @@ for (let n = 1; n <= N; n++) {
 }
 await p.evaluate(() => location.hash = 'learn'); await p.waitForTimeout(100); await shot(p, 'tl2'); await p.evaluate(() => location.hash = 'd-coffee-3'); await p.waitForSelector('.not');
 const w = await phone(1280, 800, false); await w.evaluate(() => GAME.open('lesson', 'start')); await w.waitForFunction(() => document.querySelector('#les .lh')); await w.waitForTimeout(200); await shot(w, 'wide'); if (await w.evaluate(() => { location.hash = 'd-coffee-3'; return 0; })) bad(); await w.waitForTimeout(200); if (await w.locator('.not').count()) bad('разбор открыт до закрытия тикета');
+}
 await stop();

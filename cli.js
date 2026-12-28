@@ -2547,10 +2547,35 @@ class Cli {
     let pos = 0, s = raw, off = 0; for (let k = 0; k <= r.at; k++) { const m = /\S+/.exec(s); if (!m) break; pos = off + m.index; off += m.index + m[0].length; s = raw.slice(off); }
     return ' '.repeat(this.prompt().length + pos) + "^\n% Invalid input detected at '^' marker.";
   }
+  lookupSession() {
+    let server = '', type = '';
+    const wait = () => { this.ask = { q: '> ', lookup: true, f: line => {
+      if (/^exit$/i.test(line)) return '';
+      const a = line.split(/\s+/);
+      let out = '';
+      if (/^server$/i.test(a[0])) {
+        if (a.length === 2 && (isIp(a[1]) || isIp6(a[1]))) { server = a[1]; out = 'Default server: ' + server; }
+        else out = 'Usage: server address';
+      } else if (/^set$/i.test(a[0])) {
+        const m = /^set\s+(?:q|type|querytype)=(a|aaaa)$/i.exec(line);
+        if (m) type = m[1].toUpperCase(); else out = 'Usage: set type=A|AAAA';
+      } else if (line) {
+        const host = a[0], sv = a[1] || server;
+        if (!/^[\w.:][\w.:-]*$/.test(host) || a.length > 2 || sv && !isIp(sv) && !isIp6(sv)) out = 'Usage: name [server]';
+        else {
+          const cmd = ['nslookup', type && '-type=' + type, host, sv].filter(Boolean).join(' ');
+          G.CAP?.live(this.net)?.cmd(this.n, cmd);
+          out = this.win(cmd);
+        }
+      }
+      wait(); return out;
+    } }; };
+    wait(); return '';
+  }
   run(raw) {
     if (this.ask) { const f = this.ask.f; this.ask = null; return f(raw.trim()) || ''; }
     const line = this.os || !this.pc ? raw.trim() : raw.trim().replace(/^(ipconfig|ping|tracert|arp)(?=[\/-])/i, '$1 '); if (!line) return ''; if (this.hist[this.hist.length - 1] !== line) this.hist.push(line);
-    if (this.pc) { const err = !this.d.phone && badOpt(this, line); if (err) return err; G.CAP?.live(this.net)?.cmd(this.n, line); return this.win(line); }
+    if (this.pc) { if (!this.d.phone && (this.os ? line === 'nslookup' : /^nslookup$/i.test(line))) return this.lookupSession(); const err = !this.d.phone && badOpt(this, line); if (err) return err; G.CAP?.live(this.net)?.cmd(this.n, line); return this.win(line); }
     if (line[0] === '!') return '';
     if (this.m === 'exec') return this.exec(line, raw);
     const t = line.split(/\s+/);
@@ -2810,7 +2835,7 @@ class Cli {
         if (m !== me) continue; const say = (f, t) => r.push(`%SPANTREE-6-PORT_STATE: Port ${shIf(i)} instance ${v} moving from ${f} to ${t}`); if (x.st === 'BLK' && y.st === 'FWD') q ? say('blocking', 'forwarding') : (say('blocking', 'listening'), say('learning', 'forwarding')); if (x.st === 'FWD' && y.st === 'BLK') say('forwarding', 'blocking');
         for (const [k, w] of [['ROOT', 'Root'], ['LOOP', 'Loop']]) if ((x.inc === k) !== (y.inc === k)) r.push(`%SPANTREE-2-${k}GUARD_${y.inc === k ? 'BLOCK' : 'UNBLOCK'}: ${w} guard ${y.inc === k ? 'blocking' : 'unblocking'} port ${i} on ${V4}.`); if (x.inc !== 'PVID' && y.inc === 'PVID') { const p = n.peer[me + '|' + y.p]; r.push(`%SPANTREE-2-BLOCK_PVID_${n.nat1(me, y.p) === +v ? 'LOCAL' : 'PEER'}: Blocking ${i} on ${V4}. Inconsistent ${n.nat1(me, y.p) === +v ? 'local' : 'peer'} vlan.`); } } }
       const x = A.V[me], y = B.V[me]; if (x && y && x.r !== y.r) r.push(`%SPANTREE-5-ROOTCHANGE: Root Changed for vlan ${v}: New Root Port is ${y.e?.i || 'none'}. New Root Mac Address is ${y.r.slice(6)}`);
-      if (!A.dead.has(me) && B.dead.has(me)) r.push(this.flap(+v, me)); if (n.d[me].dbg && x && y) r.push(...this.stpDbg(+v, me, x, y, my(A, me), my(B, me)));
+      if (!A.dead.has(me) && B.dead.has(me)) { const msg = this.flap(+v, me); if (msg) r.push(msg); } if (n.d[me].dbg && x && y) r.push(...this.stpDbg(+v, me, x, y, my(A, me), my(B, me)));
     }
     if (wait && me === this.n) r.push(tr(`(PVST+: запасной порт открывается не сразу. ${wait > 40 ? 'Сначала истекает Max Age, потом' : 'Он проходит'} listening и learning, на это уходит ${wait} секунд, и всё это время связи через него нет. В игре ждать не нужно.)`, `(PVST+: the backup port doesn't open at once. ${wait > 40 ? 'Max Age expires first, then come' : 'It goes through'} listening and learning, ${wait} seconds in all, with no traffic through it. You don't have to wait in the game.)`));
     return r;
@@ -2823,7 +2848,7 @@ class Cli {
     for (const i in P1) { const a = P0[i], b = P1[i], w = shIf(i); if (q) { if (a?.role !== b.role || a.st !== b.st) s(`${w} is now ${{ Root: 'root port', Desg: 'designated', Altn: 'alternate', Back: 'backup' }[b.role]}`); continue; } if (a?.st === b.st) continue; if (b.st !== 'FWD') s(w + ' -> blocking'); else { const e = n.edge(me, b.p); if (!e) { s(w + ' -> listening'); s(w + ' -> learning'); if (rp) s('sent Topology Change Notice on ' + rp); } s(w + ' -> forwarding'); } }
     return r;
   }
-  flap(v, me = this.n) { const n = this.net, x = n.stpAll(v), L = [...x.E.filter(e => e.n === me && e.st === 'FWD' && e.seg.length).map(e => e.i), ...(x.E.some(e => e.n === me) ? [] : n.swPorts(me).filter(i => n.up(me, i) && !n.d[n.peer[me + '|' + i].d].pc && n.tag0(me, i, v) !== undefined))], h = Object.keys(n.d).find(q => { const p = n.d[q].pc && n.peer[q + '|Ethernet0']; return p && n.sw(p.d) && (n.pvl(q) || n.avl(p.d, p.i)) === v; }); return `%SW_MATM-4-MACFLAP_NOTIF: Host ${h ? n.mac(h, 'Ethernet0') : '0c75.bd00.0001'} in vlan ${v} is flapping between port ${shIf(L[0] || '')} and port ${shIf(L[1] || L[0] || '')}`; }
+  flap(v, me = this.n) { const n = this.net, x = n.stpAll(v), L = [...x.E.filter(e => e.n === me && e.st === 'FWD' && e.seg.length).map(e => e.i), ...(x.E.some(e => e.n === me) ? [] : n.swPorts(me).filter(i => n.up(me, i) && !n.d[n.peer[me + '|' + i].d].pc && n.tag0(me, i, v) !== undefined))].filter(i => { const p = n.peer[me + '|' + i]; return !p || n.hears(p.d, p.i); }), h = Object.keys(n.d).find(q => { const p = n.d[q].pc && n.peer[q + '|Ethernet0']; return p && n.sw(p.d) && (n.pvl(q) || n.avl(p.d, p.i)) === v; }); if (L.length < 2) return ''; return `%SW_MATM-4-MACFLAP_NOTIF: Host ${h ? n.mac(h, 'Ethernet0') : '0c75.bd00.0001'} in vlan ${v} is flapping between port ${shIf(L[0] || '')} and port ${shIf(L[1] || L[0] || '')}`; }
   diff(a) {
     const b = this.snap(), Z = this.stpDiff(a.z, b.z), n = this.net, out = this.events(a, b, this.n); for (const m in b.nb) { const o = [...this.events(a.nb[m] || {}, b.nb[m], m), ...(n.sw(m) ? this.stpDiff(a.z, b.z, m) : [])]; if (o.length) { this.logged(m, o); G.CAP?.say?.(n, m, o.join('\n')); } }
     this.logged(this.n, [...out, ...Z].filter(l => /^(%(LIN|SPAN|SW_M|PM)|R?STP)/.test(l))); return [...out, ...Z].join('\n');
@@ -3002,7 +3027,7 @@ class Cli {
     if (!/^tftp/i.test(url)) return this.q('Destination filename [running-config]? ', dst, () => { const t = this.start; if (t === BLANK || !t) return '%% Non-volatile configuration memory is not present'; return [put(t), `${t.length} bytes copied in 0.412 secs (${Math.round(t.length / .412)} bytes/sec)`].filter(Boolean).join('\n'); });
     const go = (ip, f) => {
       const x = net.S.talk(this.n, ip, { proto: 'udp', port: 69 }), srv = x.ok && net.d[x.f.dev].tftp, A = `tftp://${ip}/${f}`, no = w => (up ? '' : `Accessing ${A}...\n`) + `%Error opening ${A} (${w})`; if (!srv) return no('Timed out');
-      if (up) { const t = from[0] === 's' ? this.start : this.text(); if (t === BLANK || !t) return '%% Non-volatile configuration memory is not present'; srv[f] = t; return `${'!'.repeat(Math.ceil(t.length / 5120) + 1)}\n${t.length} bytes copied in 1.074 secs (${Math.round(t.length / 1.074)} bytes/sec)`; }
+      if (up) { const t = from[0] === 's' ? this.start : this.text(); if (t === BLANK || !t) return '%% Non-volatile configuration memory is not present'; srv[f] = t; (net.d[x.f.dev].uploadVia ||= Object.create(null))[f] = 'tftp'; return `${'!'.repeat(Math.ceil(t.length / 5120) + 1)}\n${t.length} bytes copied in 1.074 secs (${Math.round(t.length / 1.074)} bytes/sec)`; }
       const t = srv[f]; if (t === undefined) return no('No such file or directory'); const o = put(t), r = net.look(this.n, ip); return `Accessing ${A}...\nLoading ${f} from ${ip} (via ${r?.ifn}): !\n[OK - ${t.length} bytes]\n${dst[0] === 's' ? '[OK]\n' : ''}\n${t.length} bytes copied in 3.214 secs (${Math.round(t.length / 3.214)} bytes/sec)\n%SYS-5-CONFIG_I: Configured from ${A} by console${o && dst[0] !== 's' ? '\n' + o : ''}`;
     };
     /* адрес и имя из tftp://сервер/файл становятся значениями по умолчанию, как в IOS */
@@ -3511,7 +3536,7 @@ def('logging', function (n, me, d, x, l3, isR, arr) {
     else if (n.shut(me, i)) o.push(`%LINK-5-CHANGED: Interface ${i}, changed state to administratively down`); else if (p && !n.raw(me, i)) o.push(`%LINK-3-UPDOWN: Interface ${i}, changed state to down`);
     if (p && n.raw(me, i) && !n.d[p.d].pc && !n.d[p.d].lock) { if (n.dupBad(me, i) && cdpOn(n, me, i) && cdpOn(n, p.d, p.i)) o.push(`%CDP-4-DUPLEX_MISMATCH: duplex mismatch discovered on ${i} (${n.dup(me, i) === 'half' ? '' : 'not '}half duplex), with ${p.d} ${p.i}.`); if (n.isSwp(me, i) && n.isSwp(p.d, p.i) && n.up(me, i) && n.mode(me, i) === 'trunk' && n.nat1(me, i) !== n.nat1(p.d, p.i)) o.push(`%CDP-4-NATIVE_VLAN_MISMATCH: Native VLAN mismatch discovered on ${i} (${n.nat1(me, i)}), with ${p.d} ${p.i} (${n.nat1(p.d, p.i)}).`.repeat(+(cdpOn(n, me, i) && cdpOn(n, p.d, p.i))), `%SPANTREE-2-RECV_PVID_ERR: Received BPDU with inconsistent peer vlan id ${n.nat1(p.d, p.i)} on ${i} VLAN${n.nat1(me, i)}.`, `%SPANTREE-2-BLOCK_PVID_PEER: Blocking ${i} on VLAN${String(n.nat1(p.d, p.i)).padStart(4, '0')}. Inconsistent peer vlan.`, `%SPANTREE-2-BLOCK_PVID_LOCAL: Blocking ${i} on VLAN${String(n.nat1(me, i)).padStart(4, '0')}. Inconsistent local vlan.`); if (n.chan(me, i) === 's') /active|passive/.test(n.cg(me, i)?.m) && o.push(`%EC-5-L3DONTBNDL2: ${shIf(i)} suspended: LACP currently not enabled on the remote port.`); } }
   if (n.sw(me) && !d.dumb) {
-    for (const [v, x] of Object.entries(this.tree())) { if (x.dead.has(me)) o.push(this.flap(+v)); for (const e of x.E) if (e.n === me && /^(ROOT|LOOP)$/.test(e.inc)) o.push(`%SPANTREE-2-${e.inc}GUARD_BLOCK: ${e.inc === 'ROOT' ? 'Root' : 'Loop'} guard blocking port ${e.i} on VLAN${String(v).padStart(4, '0')}.`); }
+    for (const [v, x] of Object.entries(this.tree())) { if (x.dead.has(me)) { const msg = this.flap(+v); if (msg) o.push(msg); } for (const e of x.E) if (e.n === me && /^(ROOT|LOOP)$/.test(e.inc)) o.push(`%SPANTREE-2-${e.inc}GUARD_BLOCK: ${e.inc === 'ROOT' ? 'Root' : 'Loop'} guard blocking port ${e.i} on VLAN${String(v).padStart(4, '0')}.`); }
     for (const i of n.swPorts(me)) { const p = n.peer[me + '|' + i]; if (!p || !n.sw(p.d) || n.d[p.d].dumb || !n.up(me, i)) continue; const dy = n.adm(me, i).startsWith('dyn'), a = n.vtp(me), b = n.vtp(p.d); if (n.dtpDom(me, i) && dy) o.push(`%DTP-5-DOMAINMISMATCH: Unable to perform trunk negotiation on port ${shIf(i)} because of VTP domain mismatch.`); if (a.dom && a.dom === b.dom && a.pw !== b.pw && n.mode(me, i) === 'trunk') o.push(`%SW_VLAN-4-VTP_USER_NOTIFICATION: VTP protocol user notification: MD5 digest checksum mismatch on trunk: ${shIf(i)}`); }
   }
   const Y = { area: x => `%OSPF-4-ERRRCV: Received invalid packet: mismatched area ID from backbone area from ${x.b.f.ip}, ${x.a.f.n}`, rid: x => `%OSPF-4-DUP_RTRID_NBR: OSPF detected duplicate router-id ${n.rid(me, 4, x.a.proc)} from ${x.b.f.ip} on interface ${x.a.f.n}` };
@@ -3745,7 +3770,7 @@ Object.assign(Cli.prototype, {
     const net = this.net, up = /^(ftp|scp):/i.test(to), url = up ? to : from, pr = url.slice(0, 3).toLowerCase(), u = /^\w+:\/\/(?:([^:@/]+)(?::([^@/]*))?@)?([\d.]+)(?:\/(.*))?$/i.exec(url), dst = to[0] === 's' ? 'startup-config' : 'running-config', nm = u?.[4] || (up ? this.host.toLowerCase() + '-confg' : ''), gu = k => net.k0(net.gl(this.n, new RegExp(`^ip ftp ${k} (.+)$`))?.[1]);
     const go = (ip, f, user, pass) => {
       const A = `${pr}://${ip}/${f}`, x = net.S.talk(this.n, ip, { proto: 'tcp', port: pr === 'ftp' ? 21 : 22, src: net.srcOf(this.n, net.gl(this.n, /^ip ftp source-interface (\S+)/)?.[1]) }), q = x.ok && net.d[x.f.dev].pc, c = q && (q[pr] || q.ftp), no = w => `%Error ${up ? 'writing' : 'opening'} ${A} (${w})`; if (!x.ok || !c) return no(x.st === 'refused' ? 'Connection refused' : 'Timed out'); if ((c.user || 'anonymous') !== (user || 'anonymous') || (c.pass || '') !== (pass || '') && c.user) return no(pr === 'ftp' ? 'Incorrect Login/Password' : 'Permission denied'); const F = net.d[x.f.dev].tftp ||= {};
-      if (up) { const t = from[0] === 's' ? this.start : this.text(); if (t === BLANK || !t) return '%% Non-volatile configuration memory is not present'; F[f] = t; return `Writing ${f} !\n${t.length} bytes copied in 1.284 secs (${Math.round(t.length / 1.284)} bytes/sec)`; }
+      if (up) { const t = from[0] === 's' ? this.start : this.text(); if (t === BLANK || !t) return '%% Non-volatile configuration memory is not present'; F[f] = t; (net.d[x.f.dev].uploadVia ||= Object.create(null))[f] = pr; return `Writing ${f} !\n${t.length} bytes copied in 1.284 secs (${Math.round(t.length / 1.284)} bytes/sec)`; }
       const t = F[f]; if (t === undefined) return no('No such file or directory'); let w = ''; if (dst[0] === 's') { this.d.saved = t; this.d.savedOk = 1; } else { const b = net.quiet ? null : this.snap(), M = this.m, Q = net.quiet; net.quiet = net.hold = 1; load(net, this.n, t); net.quiet = Q; net.hold = 0; if (Q) return ''; this.hide(); net.touch(); this.m = M; w = this.diff(b); } return `Accessing ${A}...\nLoading ${f} !\n[OK - ${t.length}/4096 bytes]\n\n${t.length} bytes copied in 2.110 secs (${Math.round(t.length / 2.11)} bytes/sec)${w ? '\n' + w : ''}`;
     };
     const us = u?.[1] || (pr === 'ftp' ? gu('username') : ''), pa = u?.[2] ?? (pr === 'ftp' ? gu('password') : ''), fin = (ip, f) => up && pr === 'scp' && !us ? this.q(`Destination username [${this.host}]? `, this.host, y => word(ip, f, y)) : pr === 'scp' && !pa ? word(ip, f, us) : go(ip, f, us, pa), word = (ip, f, y) => { if (this.auto) return go(ip, f, y, pa); this.ask = { q: 'Password: ', secret: 1, f: p => go(ip, f, y, p) }; return ''; };
@@ -3795,7 +3820,7 @@ def('vrrp', function (n, me) { return (n.vrrp || []).filter(h => h.dev === me).m
 const trkL = (n, me, h) => h.f.s.l.map(l => new RegExp(`^${h.v ? 'vrrp' : 'standby'} ${h.g} track (\\S+)(?: (?:decrement )?(\\d+))?`).exec(l)).filter(Boolean).map(m => `\n    Track object ${m[1]} state ${n.trkSt(me, m[1]) === undefined ? 'unknown' : n.trkSt(me, m[1]) ? 'Up' : 'Down'} decrement ${m[2] || 10}`).join('');
 { const old = V.standby; def('standby', function (n, me, ...z) { const L = n.hsrp.filter(h => h.dev === me); return old.call(this, n, me, ...z).split(/\n\n(?=\S+ - Group)|(?<=.)\n(?=\S+ - Group)/).map((t, i) => { const h = L[i]; if (!h) return t; if (h.ver === 2) t = t.replace(/^(\S+ - Group \d+)/, '$1 (version 2)').replace(/0000\.0c07\.ac\w\w/gi, vmac(n, h)); if (h.au) t += '\n  Authentication ' + (/^md5/.test(h.au) ? 'MD5, key-string' : `text, string "${h.au.replace(/^text /, '')}"`); const k = trkL(n, me, h); if (k) t = t.replace(/(Priority \d+[^\n]*)/, (m, x) => (h.pr !== h.base ? x.replace(/ \([^)]*\)/, '') + ` (configured ${h.base})` : x) + k); return t; }).join(old.call(this, n, me, ...z).includes('\n\n') ? '\n\n' : '\n'); }); }
 /* ---- AAA, 802.1X ---- */
-def('aaa servers', function (n, me) { return n.group(me, 'radius').map((s, i) => { const up = n.srvUp(me, s); return `RADIUS: id ${i + 1}, priority ${i + 1}, host ${s.ip}, auth-port ${s.port}, acct-port ${s.port + 1}, hostname ${s.name || s.ip}\n     State: current ${up ? 'UP' : 'DEAD'}, duration ${up ? '2820' : '14'}s, previous duration 0s\n     Dead: total time ${up ? 0 : 14}s, count ${up ? 0 : 1}\n     Quarantined: No\n     Authen: request ${up ? 6 : 4}, timeouts ${up ? 0 : 4}, failover 0, retransmission ${up ? 0 : 3}\n             Response: accept ${up ? 5 : 0}, reject ${up ? 1 : 0}, challenge 0\n             Response: unexpected 0, server error 0, incorrect 0, time 2ms\n             Transaction: success ${up ? 6 : 0}, failure ${up ? 0 : 1}`; }).join('\n\n'); });
+def('aaa servers', function (n, me) { return n.group(me, 'radius').map((s, i) => { const up = n.srvUp(me, s); return `RADIUS: id ${i + 1}, priority ${i + 1}, host ${s.ip}, auth-port ${s.port}, acct-port ${s.acct ?? s.port + 1}, hostname ${s.name || s.ip}\n     State: current ${up ? 'UP' : 'DEAD'}, duration ${up ? '2820' : '14'}s, previous duration 0s\n     Dead: total time ${up ? 0 : 14}s, count ${up ? 0 : 1}\n     Quarantined: No\n     Authen: request ${up ? 6 : 4}, timeouts ${up ? 0 : 4}, failover 0, retransmission ${up ? 0 : 3}\n             Response: accept ${up ? 5 : 0}, reject ${up ? 1 : 0}, challenge 0\n             Response: unexpected 0, server error 0, incorrect 0, time 2ms\n             Transaction: success ${up ? 6 : 0}, failure ${up ? 0 : 1}`; }).join('\n\n'); });
 def('radius server-group all', function (n, me) { return [['radius', n.group(me, 'radius')], ...n.secs(me, /^aaa group server radius /).map(s => [s.h.split(' ')[4], n.group(me, s.h.split(' ')[4])])].map(([g, L]) => `Server group ${g}\n    Sharecount = 1  sg_unconfigured = FALSE\n    Type = standard  Memlocks = 1\n` + L.map(s => `    Server ${s.ip}:${s.port},${s.port + 1}\n      Authentication TX Rate = 0/60s`).join('\n')).join('\n'); });
 def('tacacs', function (n, me) { return n.group(me, 'tacacs+').map(s => { const up = n.srvUp(me, s); return `Tacacs+ Server -  public  :\n               Server name: ${s.name || s.ip}\n            Server address: ${s.ip}\n               Server port: ${s.port}\n              Socket opens:          ${up ? 6 : 4}\n             Socket closes:          ${up ? 6 : 4}\n             Socket aborts:          0\n             Socket errors:          ${up ? 0 : 4}\n           Socket Timeouts:          ${up ? 0 : 4}\n   Failed Connect Attempts:          ${up ? 0 : 4}\n        Total Packets Sent:          ${up ? 12 : 0}\n        Total Packets Recv:          ${up ? 12 : 0}`; }).join('\n'); });
 ali('test aaa group <w> <w> <w> legacy|new-code', function (a, n) {

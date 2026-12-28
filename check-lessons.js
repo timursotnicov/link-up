@@ -9,6 +9,26 @@ for (const L of LESSONS) {
   L.steps.forEach((s, i) => { const w = L.id + ' ' + (i + 1); if (s.test && tt(s)) B(w, 'пройден заранее'); if (s.pc) { Object.assign(n.d[s.dev].pc, s.pc); n.touch(); n.S; } const o = s.c ? run(n, s.dev, s.c, w) : ''; if (s.out && !new RegExp(s.out, 'i').test(o)) B(w, 'вывод не подошёл:', o); if (s.test && !tt(s)) B(w, 'не сработало'); if (s.saved && !n.d[s.saved].saved) B(w, 'не сохранено'); if (!s.q && !s.ok) B(w, 'нет объяснения'); });
   for (const t of S.checks(cl, L.k)) if (!n.test(t)) B(L.id, 'сеть после урока сломана:', t.n);
 }
+/* Рабочая сеть ещё не означает, что выполнено условие практикума. */
+for (const [id, find, wrong] of [
+  ['sshLocal', 'Lab-Admin-57', 'Wrong-Admin-57'],
+  ['aaaRadius', 'acct-port 1813', 'acct-port 1814'],
+  ['wiredAuth', 'acct-port 1813', 'acct-port 1814'],
+  ['svcBackup', 'ftp://lab:Copy-71@10.0.1.10/after.cfg', 'tftp:']
+]) {
+  const L = LESSONS.find(l => l.id === id), n = S.make(LABS.find(c => c.id === L.lab), L.k);
+  S.fault(n, L.apply); S.mark(n);
+  const at = L.steps.findIndex(s => s.c?.includes(find));
+  if (at < 0) B(id, 'нет шага для проверки', find);
+  for (const s of L.steps.slice(0, at + 1)) {
+    if (s.c) run(n, s.dev, s.c.replace(find, wrong), id);
+    if (!s.c?.includes(find)) continue;
+    if (n.test({ f: s.test })) B(id, 'принят неверный вариант', wrong);
+    if (wrong.includes('1814') && !run(n, s.dev, 'show aaa servers', id).includes('acct-port 1814')) B(id, 'не виден настроенный порт');
+    run(n, s.dev, s.c, id);
+    if (!n.test({ f: s.test })) B(id, 'не принят ремонт');
+  }
+}
 cl.tasks.forEach((t, k) => { const g = GUIDE[t.id]; if (!g) return B(t.id, 'нет разбора'); if (!LESSONS.some(l => l.id === g.les)) B(t.id, 'урок', g.les); const n = S.make(cl, k); S.fault(n, t.apply); S.mark(n); for (const p of g.plan) if (p.c) run(n, p.dev, p.c, t.id + ' план'); for (const h of g.how) if (h[2]) run(n, h[1], h[2], t.id + ' разбор'); if (t.fix.KASSA) { Object.assign(n.d.KASSA.pc, t.fix.KASSA); n.touch(); } for (const x of S.checks(cl, k)) if (!n.test(x)) B(t.id, 'по разбору не чинится:', x.n); });
 console.log('ошибок:', bad); process.exitCode = bad ? 1 : 0;
 
