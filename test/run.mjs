@@ -4,7 +4,7 @@
    npm run test:all    всё. JOBS=4 сколько сразу */
 import { spawn } from 'child_process'; import fs from 'fs'; import os from 'os'; import path from 'path'; import { createRequire } from 'module'; import { fileURLToPath } from 'url';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), [mode = 'fast', ...only] = process.argv.slice(2); process.chdir(root);
-const N = ['check-resume', 'check-cards', 'check-lessons', 'check-project', 'extract check', ...['ios', 'os', 'l2', 'l3', 's2', 'cap', 'help', 'ssh', 'today', 'themes', 'calc-math'].map(t => 'test/' + t)];
+const N = ['check-resume', 'check-cards', 'check-lessons', 'check-project', 'extract check', ...['ios', 'os', 'l2', 'l3', 's2', 'cap', 'help', 'ssh', 'today', 'themes', 'calc-math', 'pages'].map(t => 'test/' + t)];
 const U = ['progress', 'soft', 'live', 'grow', 'phantom', 'addr', 'touch', 'en', 'lessons', 'lessons2', 'project', 'stage0', 'plan', 'media', 'note', 'sync', 'desktop', 'desk2', 'cap', 'calc', 'addr6', 'today', 'wlc', 'ssh', 'themes', 'export'];
 const jobs = [], add = (name, file, args = [], env = {}) => jobs.push({ name, file, args, env });
 if (mode !== 'ui') for (const c of N) { const [f, ...a] = c.split(' '); add(c, f + '.js', a); }
