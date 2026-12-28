@@ -5,8 +5,9 @@
 import { spawn } from 'child_process'; import fs from 'fs'; import os from 'os'; import path from 'path'; import { createRequire } from 'module'; import { fileURLToPath } from 'url';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), [mode = 'fast', ...only] = process.argv.slice(2); process.chdir(root);
 const N = ['check-resume', 'check-cards', 'check-lessons', 'check-project', 'extract check', ...['ios', 'os', 'l2', 'l3', 's2', 'cap', 'help', 'ssh', 'today', 'themes', 'calc-math', 'pages'].map(t => 'test/' + t)];
-const U = ['progress', 'soft', 'live', 'grow', 'phantom', 'addr', 'touch', 'en', 'lessons', 'lessons2', 'project', 'stage0', 'plan', 'media', 'note', 'sync', 'desktop', 'desk2', 'cap', 'calc', 'addr6', 'today', 'wlc', 'ssh', 'themes', 'export'];
+const U = ['cloud', 'progress', 'soft', 'live', 'grow', 'phantom', 'addr', 'touch', 'en', 'lessons', 'lessons2', 'project', 'stage0', 'plan', 'media', 'note', 'sync', 'desktop', 'desk2', 'cap', 'calc', 'addr6', 'today', 'wlc', 'ssh', 'themes', 'export'];
 const jobs = [], add = (name, file, args = [], env = {}) => jobs.push({ name, file, args, env });
+if (mode !== 'ui') add('test/cloud-api', 'test/cloud-api.mjs');
 if (mode !== 'ui') for (const c of N) { const [f, ...a] = c.split(' '); add(c, f + '.js', a); }
 if (mode !== 'ui') for (const f of fs.readdirSync('clients').filter(f => f.endsWith('.js'))) {
   const id = path.basename(f, '.js');
@@ -15,7 +16,7 @@ if (mode !== 'ui') for (const f of fs.readdirSync('clients').filter(f => f.endsW
 if (only.includes('webkit')) add('ui/webkit', 'test/webkit.mjs');
 if (mode !== 'fast') {
   for (const t of U) add('ui/' + t, `test/${t}.mjs`);
-  for (const t of ['progress', 'project', 'stage0', 'plan', 'media', 'note', 'desktop', 'cap', 'themes', 'lessons']) add(`ui/${t}-en`, `test/${t}.mjs`, [], { GLANG: 'en' });
+  for (const t of ['cloud', 'progress', 'project', 'stage0', 'plan', 'media', 'note', 'desktop', 'cap', 'themes', 'lessons']) add(`ui/${t}-en`, `test/${t}.mjs`, [], { GLANG: 'en' });
   for (const job of jobs.filter(j => j.file === 'test/lessons.mjs')) {
     add(job.name + '-show', job.file, [], { ...job.env, HOW: 'show' });
     job.env.HOW = 'type';
