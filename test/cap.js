@@ -23,14 +23,31 @@ let t = lab(), L, M, o;
   x.go('R1', 'conf t; ip host web 192.0.2.2; end');
   const local = x.cap('R1|Gi0/1', 'R1', 'ping web');
   ok('локальный ip host имеет приоритет', !local.some(f => f.dns) && local.o.includes('192.0.2.2') && /!!!!!/.test(local.o), local);
+  const r15 = x.cap('R1|Gi0/1', 'R1', 'ping 192.0.2.2 repeat 15');
+  ok('IOS repeat 15 в Capture', r15.filter(f => f.icmp?.type === 8).length === 15, r15.o);
+  const r101 = x.cap('R1|Gi0/1', 'R1', 'ping 192.0.2.2 repeat 101');
+  ok('IOS repeat 101 лимит в Capture', !r101.length && /100/.test(r101.o), r101.o);
 }
-for (const [opt, want] of [['-n 2', 2], ['/n 12', 12], ['-n 1', 1], ['-n 25', 20], ['-n 4294967295', 20]]) {
+for (const [opt, want] of [['-n 2', 2], ['/n 12', 12], ['-n 1', 1], ['-n 25', 25], ['-n 100', 100]]) {
   const frames = lab().cap('A', 'A', 'ping ' + opt + ' 10.0.0.11');
   ok('ping ' + opt, frames.filter(f => f.icmp?.type === 8).length === want && frames.o.includes('Sent = ' + want), frames.o);
+}
+for (const opt of ['-n 101', '-n 4294967295', '-l abc', '-l -2', '-l 1.5']) {
+  const frames = lab().cap('A', 'A', 'ping ' + opt + ' 10.0.0.11');
+  ok('ping ' + opt, !frames.length && /100|Bad value/.test(frames.o), frames.o);
 }
 for (const opt of ['-n 0', '-n 4294967296', '-n abc', '-n 0x5', '-n 1e2', '-n 2.0']) {
   const frames = lab().cap('A', 'A', 'ping ' + opt + ' 10.0.0.11');
   ok('ping ' + opt, !frames.length && frames.o === 'Bad value for option -n, valid range is from 1 to 4294967295.', frames.o);
+}
+{
+  const x = lab({ SRV: { t: 'v', pc: { ip: '10.0.0.50', len: 24, gw: '10.0.0.1' } } }, [['SW1', 'Gi0/5', 'SRV', '']]);
+  for (const opt of ['-n 0', '-n 101']) {
+    const frames = x.cap('SRV', 'SRV', 'ping ' + opt + ' 10.0.0.11');
+    ok('SRV ping ' + opt, !frames.length && /Bad value|100/.test(frames.o), frames.o);
+  }
+  const f2 = x.cap('SRV', 'SRV', 'ping -n 2 10.0.0.11');
+  ok('SRV ping -n 2', f2.filter(f => f.icmp?.type === 8).length === 2 && f2.o.includes('Sent = 2'), f2.o);
 }
 { const x = lab({ A: PC(10, { dom: 'test' }) }), frames = x.cap('A','A','ping shop');
   ok('DNS suffix', frames.some(f => f.dns?.q === 'shop.test') && frames.some(f => f.icmp?.type === 0), frames); }

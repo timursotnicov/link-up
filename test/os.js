@@ -49,4 +49,28 @@ for (const os of ['mac', 'linux']) for (const l of S.TERM[os]) { const L = l.rep
   ok('#24 Linux/macOS traceroute проходит при deny icmp на входе R1', /^\s*2\s+.*8\.8\.8\.8/m.test(m('LIN', 'traceroute 8.8.8.8')) && /^\s*2\s+.*8\.8\.8\.8/m.test(m('MAC', 'traceroute 8.8.8.8')));
   ok('#24 traceroute -I <host> работает как ICMP', /^\s*1\s+.*10\.0\.0\.1.*!X/m.test(m('LIN', 'traceroute -I 8.8.8.8')) && /^\s*2\s+.*8\.8\.8\.8/m.test(u('LIN', 'traceroute -I 8.8.8.8')) && /^\s*2\s+.*8\.8\.8\.8/m.test(u('MAC', 'traceroute -I 8.8.8.8')));
   ok('#24 Windows tracert режется ICMP и проходит при deny udp', /Destination host unreachable/.test(m('W', 'tracert 8.8.8.8')) && /^\s*2\s+.*8\.8\.8\.8/m.test(u('W', 'tracert 8.8.8.8'))); }
+
+for (const d of ['MAC', 'LIN']) {
+  const z = mk(), c = z.c(d), router = new S.Cli(z.net, 'R1');
+  for (const line of ['conf t', 'ip access-list extended WAVETEST', 'permit icmp any any', 'permit ip any any', 'interface gi0/0', 'ip access-group WAVETEST in', 'end']) router.run(line);
+  c.run('ping -c 11 8.8.8.8');
+  const acl = router.run('show ip access-lists');
+  ok(d + ' ACL counts 11 packets', /11 matches/.test(acl), acl);
+  for (const opt of ['-c 0', '-c 1.5', '-s abc', '-s -2', '-s 1.5', '-c0', '-4c 0', '-s-2']) {
+    ok(d + ' ' + opt, /invalid/.test(c.run('ping ' + opt + ' 10.0.0.5')));
+    ok(d + ' IPv6 ' + opt, /invalid/.test(c.run('ping -6 ' + opt + ' ::1')));
+  }
+  ok(d + ' -c5 attached', /5 packets transmitted/.test(c.run('ping -c5 10.0.0.5')));
+  ok(d + ' 11 packets', /11 packets transmitted/.test(c.run('ping -c 11 10.0.0.5')));
+  ok(d + ' simulator limit', /Simulator limit/.test(c.run('ping -c 101 10.0.0.5')));
+}
+{
+  const z = mk();
+  ok('LIN reject 224.1.1.1', /Invalid values/.test(z('LIN', 'sudo ip addr replace 224.1.1.1/24 dev enp3s0')));
+  ok('LIN reject 127.1.1.1', /Invalid values/.test(z('LIN', 'sudo ip addr replace 127.1.1.1/24 dev enp3s0')));
+  ok('LIN -b -s -2 rejected', /invalid/.test(z('LIN', 'ping -b -s -2 10.0.0.5')));
+  ok('LIN limit stops && chain', !/SHOULD_NOT_RUN/.test(z('LIN', 'ping -c 101 10.0.0.5 && echo SHOULD_NOT_RUN')));
+  ok('MAC reject 224.1.1.1', /not valid/.test(z('MAC', 'networksetup -setmanual Ethernet 224.1.1.1 255.255.255.0 224.1.1.2')));
+}
+ok('Windows zero payload', /bytes=0 /.test(mk().c('W').run('ping -l 0 10.0.0.5')));
 console.log(bad ? 'ошибок ' + bad : 'всё сошлось'); process.exitCode = bad ? 1 : 0;

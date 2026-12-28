@@ -1,7 +1,7 @@
 /* Консоль: грамматика с сокращениями, Tab и «?», режим конфигурации, show-команды и командная строка Windows. */
 (function (G) {
 'use strict';
-const { Net, OPT, bare, ip2n, n2ip, isIp, l2m, m2l, base, inNet, normIf, shIf, vlist, vstr, ace, aceHit, is6, isIp6, can6, pfx6, lla, ula, ace6, ace6Hit, IC6, aclWalk, TYPES } = G.NetSim, UP = s => String(s || '').toUpperCase();
+const { interfaceIp, reservedVlan, Net, OPT, bare, ip2n, n2ip, isIp, l2m, m2l, base, inNet, normIf, shIf, vlist, vstr, ace, aceHit, is6, isIp6, can6, pfx6, lla, ula, ace6, ace6Hit, IC6, aclWalk, TYPES } = G.NetSim, UP = s => String(s || '').toUpperCase();
 const tr = (ru, en) => G.LANG === 'ru' ? ru : en;
 const P = (s, n) => String(s).padEnd(n), R = (s, n) => String(s).padStart(n), R_ = R;
 
@@ -2665,7 +2665,9 @@ class Cli {
       const h = HDR.find(x => x[0].test(txt + ' '));
       if (h) {
         let H = txt, find = x => x.h === txt; if (h[1] === 'ts') { const k = o.slice(0, 4).join(' ') || txt; find = x => x.h.startsWith(k + ' '); }
-        if (h[1] === 'vlan') { const v = [...vlist(o[1] || '')]; if (!neg && (!v.length || v.some(x => !(x >= 1 && x <= 4094)) || /(^|[,-])(0|\d{5,}|409[5-9]|4[1-9]\d\d|[5-9]\d{3})(?=$|[,-])/.test(o[1]))) return this.err({ pos: raw.search(/\d[\d,-]*\s*$/) }, raw); const vt = n.vtp(this.n); if (!n.quiet && vt.mode === 'client') return 'VTP VLAN configuration not allowed when device is in CLIENT mode.'; if (!n.quiet && !neg && vt.dom && vt.mode === 'server' && v.some(x => x > 1005)) return `% Failed to create VLANs ${v.filter(x => x > 1005).join(',')}\nExtended VLAN(s) not allowed in current VTP mode.\n%Failed to commit extended VLAN(s) changes.`; if (neg) { d.s = d.s.filter(s => !v.some(x => s.h === 'vlan ' + x)); this.m = 'cfg'; return ''; } for (const x of v) if (!n.sec(this.n, 'vlan ' + x)) d.s.push({ h: 'vlan ' + x, l: [`name VLAN${String(x).padStart(4, '0')}`] }); H = 'vlan ' + v[0]; find = x => x.h === H; }
+        if (h[1] === 'vlan') { const v = [...vlist(o[1] || '')];
+          if (v.some(reservedVlan)) return tr('% VLAN по умолчанию нельзя изменить или удалить', '% Default VLANs cannot be modified or deleted');
+          if (!neg && (!v.length || v.some(x => !(x >= 1 && x <= 4094)) || /(^|[,-])(0|\d{5,}|409[5-9]|4[1-9]\d\d|[5-9]\d{3})(?=$|[,-])/.test(o[1]))) return this.err({ pos: raw.search(/\d[\d,-]*\s*$/) }, raw); const vt = n.vtp(this.n); if (!n.quiet && vt.mode === 'client') return 'VTP VLAN configuration not allowed when device is in CLIENT mode.'; if (!n.quiet && !neg && vt.dom && vt.mode === 'server' && v.some(x => x > 1005)) return `% Failed to create VLANs ${v.filter(x => x > 1005).join(',')}\nExtended VLAN(s) not allowed in current VTP mode.\n%Failed to commit extended VLAN(s) changes.`; if (neg) { d.s = d.s.filter(s => !v.some(x => s.h === 'vlan ' + x)); this.m = 'cfg'; return ''; } for (const x of v) if (!n.sec(this.n, 'vlan ' + x)) d.s.push({ h: 'vlan ' + x, l: [`name VLAN${String(x).padStart(4, '0')}`] }); H = 'vlan ' + v[0]; find = x => x.h === H; }
         const i = d.s.findIndex(find), ifn = h[1] === 'if' ? H.slice(10) : '';
         if (h[1] === 'ospf6' && !neg && !n.quiet && !d.g.includes('ipv6 unicast-routing')) return '% IPv6 routing not enabled';
         if (/^crypto ikev2 (proposal|policy) default$/.test(txt)) { const nl = 'no ' + txt; if (neg) { if (!d.g.includes(nl)) d.g.push(nl); if (i >= 0) d.s.splice(i, 1); if (this.sec && !d.s.includes(this.sec)) this.m = 'cfg'; return ''; } d.g = d.g.filter(l => l !== nl); }
@@ -2725,14 +2727,14 @@ class Cli {
       if (/^spanning-tree guard none$/.test(txt) && !n.gl(this.n, /^spanning-tree loopguard default$/)) { this.list(L, true, 'spanning-tree guard'); return ''; }
       if (txt === 'switchport nonegotiate' && !neg && !n.quiet && n.adm(this.n, i).startsWith('dyn')) return `Command rejected: Conflict between 'nonegotiate' and 'dynamic' status on this interface: ${shIf(i)}`;
       if (/^switchport mode dynamic/.test(txt) && !neg && !n.quiet && n.L(this.sec, /^switchport nonegotiate$/)) return `Command rejected: Conflict between 'nonegotiate' and 'dynamic' status on this interface: ${shIf(i)}`;
-      if (/^switchport voice vlan \d/.test(txt) && !neg && !n.quiet && !n.sec(this.n, 'vlan ' + o[3]) && n.vtp(this.n).mode !== 'client') { this.list(L, false, txt, r.key); this.d.s.push({ h: 'vlan ' + o[3], l: [`name VLAN${o[3].padStart(4, '0')}`] }); return `% Voice VLAN does not exist. Creating vlan ${o[3]}`; }
+      if (/^switchport (access|voice) vlan \d+$/.test(txt) && !neg && +o[3] >= 1002 && +o[3] <= 1005) return tr('% VLAN 1002-1005 зарезервированы', '% VLANs 1002-1005 are reserved');
+      if (/^switchport voice vlan \d/.test(txt) && +o[3] !== 1 && !neg && !n.quiet && !n.sec(this.n, 'vlan ' + +o[3]) && n.vtp(this.n).mode !== 'client') { const vid = String(+o[3]); this.list(L, false, 'switchport voice vlan ' + vid, r.key); this.d.s.push({ h: 'vlan ' + vid, l: [`name VLAN${vid.padStart(4, '0')}`] }); return `% Voice VLAN does not exist. Creating vlan ${vid}`; }
       if (/^tunnel protection( ipsec profile)?$/.test(txt)) { if (!neg) return '% Incomplete command.'; this.list(L, true, 'tunnel protection'); return ''; }
       if (txt === 'switchport trunk allowed vlan all') { this.list(L, true, 'switchport trunk allowed vlan'); return ''; }
       if (txt === 'switchport') { if (neg) { if (!L.includes('no switchport')) { for (let k = L.length; k--;) if (/^switchport|^channel/.test(L[k])) L.splice(k, 1); L.push('no switchport'); } } else this.list(L, true, 'no switchport'); return ''; }
       if (/^switchport/.test(txt) && L.includes('no switchport')) return tr('% Command rejected: порт работает в режиме L3, сначала switchport', '% Command rejected: the port is in Layer 3 mode, enter switchport first');
       if (/^switchport (access|voice|trunk native) vlan \d/.test(txt) && !neg && !(+o[o.length - 1] >= 1 && +o[o.length - 1] <= 4094)) return this.err({ pos: raw.search(/\d+\s*$/) }, raw);
-      if (/^switchport access vlan 100[2-5]$/.test(txt) && !neg) return tr('% VLAN 1002-1005 зарезервированы', '% VLANs 1002-1005 are reserved');
-      if (/^switchport access vlan/.test(txt) && !neg && !n.quiet && +o[3] !== 1 && !n.sec(this.n, 'vlan ' + o[3]) && n.vtp(this.n).mode !== 'client') { this.list(L, false, txt, r.key); this.d.s.push({ h: 'vlan ' + o[3], l: [`name VLAN${o[3].padStart(4, '0')}`] }); return `% Access VLAN does not exist. Creating vlan ${o[3]}`; }
+      if (/^switchport access vlan/.test(txt) && !neg && !n.quiet && +o[3] !== 1 && !n.sec(this.n, 'vlan ' + +o[3]) && n.vtp(this.n).mode !== 'client') { const vid = String(+o[3]); this.list(L, false, 'switchport access vlan ' + vid, r.key); this.d.s.push({ h: 'vlan ' + vid, l: [`name VLAN${vid.padStart(4, '0')}`] }); return `% Access VLAN does not exist. Creating vlan ${vid}`; }
       if (txt === 'switchport port-security' && !neg && !n.quiet && n.adm(this.n, i).startsWith('dyn')) return `Command rejected: ${i} is a dynamic port.`;
       if (/^ip(v6)? ospf \d+ area/.test(txt) && !neg) { const V6 = txt.startsWith('ipv6'), h = `${V6 ? 'ipv6 ' : ''}router ospf ${o[2]}`; if (!n.sec(this.n, h)) { if (V6 && !n.quiet && !this.d.g.includes('ipv6 unicast-routing')) return '% IPv6 routing not enabled'; this.d.s.push({ h, l: [] }); } for (let k = L.length; k--;) if (new RegExp('^' + o[0] + ' ospf \\d+ area ').test(L[k])) L.splice(k, 1); }
       if (/^ip ospf authentication( null| message-digest)?$/.test(txt)) { for (let k = L.length; k--;) if (/^ip ospf authentication( |$)/.test(L[k])) L.splice(k, 1); if (!neg) L.push(txt); return ''; }
@@ -2740,6 +2742,7 @@ class Cli {
       if (/^ipv6 /.test(txt)) { const r6 = this.if6(neg, txt, o, L, i, raw); if (r6 !== undefined) return r6; }
       if (/^ip address/.test(txt) && !neg && !n.quiet) {
         if (/^(Gig|Fast|Ten|Two)/.test(i) && n.isSwp(this.n, i)) return tr("% Invalid input: порт коммутатора L2, сначала no switchport", "% Invalid input: this is a Layer 2 switch port, enter no switchport first"); if (/\.\d+$/.test(i) && !n.L(this.sec, /^encapsulation/)) return '% Configuring IP routing on a LAN subinterface is only allowed if that\nsubinterface is already configured as part of an IEEE 802.10, IEEE 802.1Q,\nor ISL vLAN.';
+        if (!interfaceIp(o[2])) return `% Invalid IP address ${o[2]}`;
         const len = m2l(o[3]), a = ip2n(o[2]); if (len === 32 && !/^Loopback/.test(i)) return `Bad mask /32 for address ${o[2]}`; if (len < 1) return `Bad mask 0x${ip2n(o[3]).toString(16).toUpperCase()} for address ${o[2]}`; if (len < 31 && (a === base(a, len) || a === base(a, len) + 2 ** (32 - len) - 1)) return `Bad mask /${len} for address ${o[2]}`;
         for (const s of this.d.s) if (s !== this.sec) { const m = n.L(s, /^ip address (\S+) (\S+)/); if (m && (inNet(a, ip2n(m[1]), Math.min(len, m2l(m[2]))))) return `% ${n2ip(base(a, len))} overlaps with ${shIf(s.h.slice(10))}`; }
       }
@@ -3066,6 +3069,7 @@ class Cli {
     return this.q('Output Interface: ', '', x => { const i = normIf(x); return i && n.iface(this.n, i) ? go(i) : '% Invalid interface. Use full interface name without spaces (e.g. Serial0/1)'; });
   }
   ping(r) {
+    if (r.out.includes('repeat') && +r.out[r.out.indexOf('repeat') + 1] > 100) return tr('Лимит тренажёра: 100 пакетов за команду ping.', 'Simulator limit: 100 packets per ping command.');
     if (is6(r.out[1])) return this.ping6(r.out); const n = this.net, a = r.out, dst = a[1]; let src = null, size = 100; const si = a.indexOf('source'); if (si > 0) { src = isIp(a[si + 1]) ? a[si + 1] : n.iface(this.n, a[si + 1])?.ip; if (!src || !n.local(this.n, src)) return '% Invalid source. Must use IP address or full interface name without spaces'; }
     if (a.includes('size')) size = +a[a.indexOf('size') + 1]; const df = a.includes('df-bit'), N = Math.min(100, Math.max(1, +(a.includes('repeat') ? a[a.indexOf('repeat') + 1] : 5))); n.live = N; const x = n.talk(this.n, dst, { src, size: df ? size : 100 }); n.live = 0;
     const nx = x.ok && (n.look(this.n, dst)?.gw || dst), cold = nx && !n.quiet && !n.b.warm && !(this.d.arp ||= new Set()).has(nx) && !n.local(this.n, dst) && N > 1 && !x.f.why; G.CAP?.live(n)?.ping(this.n, dst, { count: N, size, df, src, cold }); if (nx) this.d.arp?.add(nx); const bad = x.ok && (x.f.crc || x.r.crc), lost = i => bad && i % 5 === 2, got = x.ok ? N - (cold ? 1 : 0) - Array.from({ length: N }, (_, i) => +lost(i)).reduce((a, b) => a + b, 0) : 0; /* первый пакет теряется, пока ARP узнаёт MAC */
@@ -3192,10 +3196,9 @@ class Cli {
     }
     const U = /^(https?:\/\/)?(?:\[[^\]]*\]|[^\/:\[]+)(?::(\d+))?(?:\/|$)/.exec(isIp6(arg) ? '' : arg), hd = t.slice(1).some(x => /^(-\w*[iI]\w*|--include|--head)$/.test(x)), port = k === 'curl' ? +(U?.[2] || (/^https:/.test(arg) ? 443 : 80)) : k === 'ssh' ? 22 : 0; let host = (k === 'telnet' ? t.slice(1).find(x => !/^-[46]$/.test(x)) || arg : arg).replace(/^https?:\/\//, '').replace(/^.*@/, '').replace(/\/.*$/, ''); if (k === 'curl' && !isIp6(host)) host = host.replace(/:\d+$/, ''); host = host.replace(/^\[(.*)\]$/, '$1').replace(/%\w+$/, '');
     if (!['ping', 'tracert', 'traceroute', 'curl', 'ssh', 'telnet'].includes(k)) return `'${t[0]}' is not recognized as an internal or external command,\noperable program or batch file.`;
-    const ci = t.findIndex(x => /^[-/]n$/i.test(x)), rawStr = k === 'ping' && ci > 0 ? t[ci + 1] : '4', rawN = /^\d+$/.test(rawStr) ? +rawStr : 0;
-    if (rawN < 1 || rawN > 4294967295) return 'Bad value for option -n, valid range is from 1 to 4294967295.';
-    const count = Math.min(rawN, 20);
-    let szi = t.indexOf('-l'), size = 32; if (k === 'ping' && szi > 0) { size = +t[szi + 1] || 32; host = t.slice(1).find((x, i) => isIp(x) || isIp6(x) || /\.[a-z]/i.test(x)) || host; if (size > 65500) return 'Bad value for option -l, valid range is from 0 to 65500.'; }
+    const opts = k === 'ping' ? G.NetSim.pingOptions(t.slice(1), true) : {};
+    if (opts.error) return opts.error;
+    const count = opts.count ?? 4, size = opts.size ?? 32;
     if (/^127\./.test(host)) return k === 'ping' ? `\nPinging ${host} with ${size} bytes of data:\n` + `Reply from ${host}: bytes=${size} time<1ms TTL=128\n`.repeat(count) + `\nPing statistics for ${host}:\n    Packets: Sent = ${count}, Received = ${count}, Lost = 0 (0% loss),` : `${k}: connect to host ${host}: Connection refused`;
     const fam = t.includes('-6') ? 6 : t.includes('-4') ? 4 : 0, r = name(host); this.keep(host, r); if (fam && r.ips) { r.ips = r.ips.filter(x => is6(x) === (fam === 6)); r.ip = r.ips[0]; } if (r.ip && isIp6(host)) host = r.ip; if (/^(ping|trace)/.test(k) && r.ip && is6(r.ip)) return this.winPing6(k, host, r.ip, size, count);
     if (!r.ip) return k === 'curl' ? `curl: (6) Could not resolve host: ${host}` : k === 'ssh' ? `ssh: Could not resolve hostname ${host}: No such host is known.` : `Ping request could not find host ${host}. Please check the name and try again.`;
@@ -3282,7 +3285,7 @@ V['interfaces# switchport'] = function (n, me) {
   const i = this._if; if (!n.isSwp(me, i)) return `Name: ${shIf(i)}\nSwitchport: Disabled`; const al = n.allowed(me, i), a = n.adm(me, i), po = /^Port/.test(i), m = po ? this.d.ports.find(p => n.poName(me, p) === i && n.up(me, p)) : i, up = m && n.up(me, m), tk = up && n.mode(me, m) === 'trunk', c = !po && n.chan(me, i) === 'P' && n.cg(me, i), vo = n.voice(me, i), nm = v => v === 1 ? 'default' : n.L(n.sec(me, 'vlan ' + v), /^name (.+)/)?.[1] || 'Inactive', pv = v => `${v} (${nm(v)})`;
   return `Name: ${shIf(i)}\nSwitchport: Enabled\nAdministrative Mode: ${a === 'access' ? 'static access' : a}\nOperational Mode: ${!up ? 'down' : tk ? 'trunk' : 'static access'}${c ? ` (member of bundle Po${c.g})` : ''}\nAdministrative Trunking Encapsulation: dot1q\n${up ? `Operational Trunking Encapsulation: ${tk ? 'dot1q' : 'native'}\n` : ''}Negotiation of Trunking: ${a === 'access' || n.L(n.pcfg(me, i), /^switchport nonegotiate$/) ? 'Off' : 'On'}\nAccess Mode VLAN: ${pv(n.avl(me, i))}\nTrunking Native Mode VLAN: ${pv(n.nat1(me, i))}\nAdministrative Native VLAN tagging: enabled\nVoice VLAN: ${vo ? pv(vo) : 'none'}\nTrunking VLANs Enabled: ${al ? vstr(al) : 'ALL'}\nPruning VLANs Enabled: 2-1001\nCapture Mode Disabled\nCapture VLANs Allowed: ALL`;
 };
-def('vlan brief, vlan', function (n, me, d) { if (!n.sw(me)) return NOSW(); const L = [[1, 'default'], ...n.secs(me, /^vlan \d/).map(s => [+s.h.slice(5), n.L(s, /^name (.+)/)?.[1] || ''])].sort((a, b) => a[0] - b[0]); return 'VLAN Name                             Status    Ports\n---- -------------------------------- --------- -------------------------------\n' + L.map(([v, nm]) => { const p = d.ports.filter(i => n.isSwp(me, i) && n.poName(me, i) === i && !(n.up(me, i) && n.mode(me, i) === 'trunk') && n.adm(me, i) !== 'trunk' && (n.avl(me, i) === v || n.voice(me, i) === v)).map(shIf); const rows = []; for (let k = 0; k < Math.max(1, p.length); k += 4) rows.push(p.slice(k, k + 4).join(', ')); return P(v, 5) + P(nm, 33) + (n.hasV(me, v) ? 'active    ' : 'act/lshut ') + rows.join('\n' + ' '.repeat(48)); }).concat(['fddi-default', 'token-ring-default', 'fddinet-default', 'trnet-default'].map((x, i) => P(1002 + i, 5) + P(x, 33) + 'act/unsup')).join('\n'); });
+def('vlan brief, vlan', function (n, me, d) { if (!n.sw(me)) return NOSW(); const L = [[1, 'default'], ...n.secs(me, /^vlan \d/).filter(s => !reservedVlan(+s.h.slice(5))).map(s => [+s.h.slice(5), n.L(s, /^name (.+)/)?.[1] || ''])].sort((a, b) => a[0] - b[0]); return 'VLAN Name                             Status    Ports\n---- -------------------------------- --------- -------------------------------\n' + L.map(([v, nm]) => { const p = d.ports.filter(i => n.isSwp(me, i) && n.poName(me, i) === i && !(n.up(me, i) && n.mode(me, i) === 'trunk') && n.adm(me, i) !== 'trunk' && (n.avl(me, i) === v || n.voice(me, i) === v)).map(shIf); const rows = []; for (let k = 0; k < Math.max(1, p.length); k += 4) rows.push(p.slice(k, k + 4).join(', ')); return P(v, 5) + P(nm, 33) + (n.hasV(me, v) ? 'active    ' : 'act/lshut ') + rows.join('\n' + ' '.repeat(48)); }).concat(['fddi-default', 'token-ring-default', 'fddinet-default', 'trnet-default'].map((x, i) => P(1002 + i, 5) + P(x, 33) + 'act/unsup')).join('\n'); });
 def('mac address-table', function (n, me, d) {
   if (!n.sw(me)) return NOSW(); const cw = G.CAP?.live(n), o = new Map(), sc = {}, blk = (s, i, v) => n.sw(s) && (sc[v + s] ||= n.stp(v, s)).E.some(e => e.n === s && e.st !== 'FWD' && e.i === n.poName(s, i)); for (const x in n.d) if (x !== me) for (const f of n.l3[x]) if (f.up && f.kind !== 'tun' && f.kind !== 'loop') {
     const mc = n.mac(f.dev, f.par || f.n); const seen = new Set(), q = []; const rx = (s, i, tag, first) => { if (!n.isSwp(s, i)) return; const v = n.vlanIn(s, i, tag); if (!v || seen.has(s) || blk(s, i, v)) return; seen.add(s); if (s === me) { if (!cw || cw.knows(me, v, mc, !n.d[x].pc)) o.set(v + mc, [v, mc, shIf(n.poName(s, i))]); return; } q.push([s, v, i]); };
@@ -3586,7 +3589,7 @@ ali('show interfaces switchport', function (a, n) { return this.d.ports.filter(i
 const cntErr = (c, n, L) => { const T = L.map(i => { const b = n.dupBad(c.n, i), f = b && n.dup(c.n, i) === 'full' || n.crc(c.n, i); return { s: shIf(i), f, h: b && !f }; }), row = (s, w, q) => P(s, w) + q.map(v => R(v, 11)).join(''); return 'Port       Align-Err    FCS-Err   Xmit-Err    Rcv-Err  UnderSize OutDiscards\n' + T.map(({ s, f, h }) => row(s, 9, [f ? 212 : 0, f ? 4817 : 0, h ? 3920 : 0, f ? 4817 : 0, 0, 0])).join('\n') + '\n\nPort      Single-Col  Multi-Col   Late-Col Excess-Col  Carri-Sen      Runts     Giants\n' + T.map(({ s, h }) => row(s, 9, [h ? 6120 : 0, h ? 1833 : 0, h ? 3920 : 0, 0, 0, 0, 0])).join('\n'); };
 ali('show interfaces counters errors; show interfaces <if> counters errors', function (a, n) { return n.sw(this.n) ? cntErr(this, n, a[3] ? [a[2]] : this.d.ports) : NOSW(); });
 ali('show interfaces counters; show interfaces <if> counters', function (a, n) { if (!n.sw(this.n)) return NOSW(); const L = a[2] === 'counters' ? this.d.ports : [a[2]], T = d => `Port       ${d}Octets  ${d}UcastPkts  ${d}McastPkts  ${d}BcastPkts\n` + L.map((i, k) => { const u = n.up(this.n, i) ? 1 : 0, z = (this.d.idx * 7 + this.d.ports.indexOf(i) * 13 + (d === 'In' ? 3 : 5)) * u; return P(shIf(i), 9) + R(z * 1843921, d === 'In' ? 10 : 11) + R(z * 2917, d === 'In' ? 13 : 14) + R(z * 41, d === 'In' ? 13 : 14) + R(z * 17, d === 'In' ? 13 : 14); }).join('\n'); return T('In') + '\n\n' + T('Out'); });
-ali('show vlan id <n>', function (a, n) { return n.sw(this.n) && !n.hasV(this.n, +a[3]) ? `VLAN id ${a[3]} not found in current VLAN database` : pick(run(this, 'show vlan brief'), 2, new RegExp('^' + a[3] + ' ')); });
+ali('show vlan id <n>', function (a, n) { const id = +a[3]; return n.sw(this.n) && !n.hasV(this.n, id) && !reservedVlan(id) && !n.sec(this.n, 'vlan ' + id) ? `VLAN id ${id} not found in current VLAN database` : pick(run(this, 'show vlan brief'), 2, new RegExp('^' + id + ' ')); });
 const macs = f => function (a) { return pick(run(this, 'show mac address-table'), 5, f(a[a.length - 1])).replace(/\nTotal.*$/, ''); };
 ali('show mac address-table address <mac>', macs(x => new RegExp(x.replace(/\./g, '\\.')))); ali('show mac address-table vlan <n>', macs(x => new RegExp('^\\s*' + x + ' '))); ali('show mac address-table interface <if>', macs(x => new RegExp(' ' + shIf(x) + '$')));
 ali('show ip arp <ip>; show arp <ip>', function (a) { return pick(run(this, 'show ip arp'), 1, new RegExp(' ' + a[a.length - 1].replace(/\./g, '\\.') + ' ')); });
@@ -3988,6 +3991,42 @@ const SSHU = 'usage: ssh [-46AaCfGgKkMNnqsTtVvXxYy] [-B bind_interface] [-b bind
 const CURL = new Set('head include silent show-error verbose location insecure max-time connect-timeout output user-agent header data data-raw json request resolve ipv4 ipv6 http1.0 http1.1 http2 http3 fail user proxy noproxy compressed tlsv1.2 tlsv1.3 cacert interface write-out remote-name retry version help manual trace trace-ascii range referer cookie form ssl-reqd no-progress-meter progress-bar dns-servers connect-to limit-rate path-as-is get url'.split(' '));
 /* буквы ключей: V берёт значение, B нет. Слитные ключи разбираются по буквам */
 const getopt = (a, B, V) => { for (let i = 0; i < a.length; i++) { if (a[i] === '--') return ''; if (a[i][0] !== '-' || a[i] === '-') continue; for (let j = 1; j < a[i].length; j++) { const c = a[i][j]; if (V.includes(c)) { if (j === a[i].length - 1) i++; break; } if (!B.includes(c)) return c; } } return ''; };
+// Validate before capture too. A rejected command must not send DNS or ICMP.
+G.NetSim.pingOptions = (args, win, os) => {
+  let count, size;
+  const V = os === 'mac' ? 'bcGghIiklMmPpSsTtWzK' : 'cCeFiIlmMNpQsStTwWH';
+  const check = (isCount, value) => {
+    const num = +value;
+    if (!/^\d+$/.test(value) || (isCount ? num < 1 || num > 4294967295 : num > (win ? 65500 : 65507))) {
+      if (win) return { error: isCount ? 'Bad value for option -n, valid range is from 1 to 4294967295.' : 'Bad value for option -l, valid range is from 0 to 65500.' };
+      return { error: 'ping: invalid ' + (isCount ? 'count of packets to transmit' : 'packet size') + ': ' + value };
+    }
+    if (isCount) count = num; else size = num;
+  };
+  for (let i = 0; i < args.length; i++) {
+    const flag = args[i];
+    if (win) {
+      const isCount = /^[-/]n$/i.test(flag);
+      if (!isCount && !/^[-/]l$/i.test(flag)) continue;
+      const err = check(isCount, args[++i] ?? '');
+      if (err) return err;
+      continue;
+    }
+    if (flag === '--') break;
+    if (flag[0] !== '-' || flag === '-') continue;
+    for (let j = 1; j < flag.length; j++) {
+      const ch = flag[j];
+      if (ch === 'c' || ch === 's') {
+        const err = check(ch === 'c', j < flag.length - 1 ? flag.slice(j + 1) : args[++i] ?? '');
+        if (err) return err;
+        break;
+      }
+      if (V.includes(ch)) { if (j === flag.length - 1) i++; break; }
+    }
+  }
+  if (count > 100) return { error: tr('Лимит тренажёра: 100 пакетов за команду ping.', 'Simulator limit: 100 packets per ping command.') };
+  return { count, size };
+};
 const badOpt = (c, line) => {
   const t = line.trim().replace(/^sudo\s+/, '').split(/\s+/), k = t[0].toLowerCase().replace(/\.exe$/, ''), a = t.slice(1), os = c.os; let x;
   if (k === 'ssh') return (x = getopt(a.slice(0, a.findIndex((y, i) => y[0] !== '-' && !/^-\w*[bcDEeFIiJLlmOopPQRSWwB]$/.test(a[i - 1] || '')) >>> 0), '46AaCfGgKkMNnqsTtVvXxYy', 'BbcDEeFIiJLlmOopPQRSWw')) ? `${os === 'mac' ? 'ssh: illegal option' : 'unknown option'} -- ${x}\n${SSHU}` : undefined;
