@@ -885,7 +885,7 @@ const ACT = {
 /* ---- уроки, план поиска, разборы (lessons.js) ---- */
 const LS = window.LESSONS, GD = window.GUIDE, P = p => Array.isArray(p) ? tr(p[0], p[1]) : p;
 const md = s => esc(P(s)).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
-const lessonTopic = { start: 'ios', addr: 'ip', gw: 'route', vlan: 'vlan', order: 'route', gre: 'vpn', ipsec: 'vpn', greipsec: 'vpn', vpnfix: 'vpn', lacp: 'ec', portsec: 'l2sec', hsrp: 'fhrp', trunk99: 'trunk', dot1q: 'vlan', svi: 'vlan', prefix: 'route', floating: 'route', snoopDai: 'l2sec', sshLocal: 'ssh', wiredAuth: 'aaa', aaaRadius: 'aaa', vlsm: 'ip', svcMonitor: 'ntp', svcBackup: 'backup', svcQueue: 'qos', svcPublish: 'nat', wires: 'port', air: 'radio', automation: 'api' };
+const lessonTopic = { start: 'ios', addr: 'ip', gw: 'route', vlan: 'vlan', order: 'route', gre: 'vpn', ipsec: 'vpn', greipsec: 'vpn', vpnfix: 'vpn', lacp: 'ec', portsec: 'l2sec', hsrp: 'fhrp', trunk99: 'trunk', dot1q: 'vlan', svi: 'vlan', prefix: 'route', floating: 'route', snoopDai: 'l2sec', sshLocal: 'ssh', wiredAuth: 'aaa', aaaRadius: 'aaa', vlsm: 'ip', svcMonitor: 'ntp', svcBackup: 'backup', svcQueue: 'qos', svcPublish: 'nat', wires: 'port', air: 'radio', automation: 'api', ansible: 'auto', netconf: 'api', restconf: 'api', yang: 'api' };
 const bestLab = L => Math.min(L.steps.length, +doc('les')?.best?.[L.id] || 0);
 const labRetry = L => `<button class="btn alt" data-act="retryLab:${L.id}">${tr('Повторить по памяти', 'Try from memory')}</button>`;
 const learned = id => doc('les')?.m?.[id];
@@ -895,7 +895,7 @@ let from = sessionStorage.getItem('from') || '';
 const cmd = (d, c) => { const l = d && CL.find(x => x.id === 'coffee').net.dev[d]; return `<pre class="fx">${l ? `<span>${esc(l.pc ? l.label : d)}</span>\n` : ''}${esc(c)}</pre>`; };
 const src = (n, u) => `<a class="sm" href="${esc(u)}" target="_blank" rel="noopener">${tr('Источник: ', 'Source: ')}${esc(n)}</a>`;
 const figOf = L => L.fig ? `<div class="fig${L.fig.a ? ' ar' : ''}">${L.fig.c.map(c => `<div><b>${esc(c[0])}</b><span>${esc(P(c[1]))}</span></div>`).join('')}</div>` : '';
-const readOf = L => { const o = L.read.map(p => p[2] ? `<div class="tag"><p>${md(p)}</p>${src(...p[2])}</div>` : `<p>${md(p)}</p>`), k = L.read[0][2] ? 1 : 0; o.splice(k, 0, figOf(L)); return o.join(''); };
+const readOf = L => { const o = L.read.map(p => p[2] ? `<div class="tag"><p>${md(p)}</p>${src(...p[2])}</div>` : `<p>${md(p)}</p>`), k = L.read[0][2] ? 1 : 0; o.splice(k, 0, L.example ? '<pre class="fx">' + esc(L.example) + '</pre>' : figOf(L)); return o.join(''); };
 const mins = n => tr(plur(n, 'минута', 'минуты', 'минут'), `${n} min`);
 function drawLearn() {
   const completed = LS.filter(l => learned(l.id)).length, independent = LS.filter(l => bestLab(l) === l.steps.length).length;

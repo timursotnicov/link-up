@@ -11,6 +11,9 @@ for (const L of LESSONS) {
 }
 /* Рабочая сеть ещё не означает, что выполнено условие практикума. */
 for (const [id, find, wrong] of [
+  ['ansible', 'description TO-R2', 'description TO-R1'],
+  ['netconf', 'description OFFICE-B', 'description OFFICE-A'],
+  ['restconf', 'description OFFICE-A', 'description OFFICE-B'],
   ['sshLocal', 'Lab-Admin-57', 'Wrong-Admin-57'],
   ['aaaRadius', 'acct-port 1813', 'acct-port 1814'],
   ['wiredAuth', 'acct-port 1813', 'acct-port 1814'],
@@ -29,6 +32,11 @@ for (const [id, find, wrong] of [
     if (!n.test({ f: s.test })) B(id, 'не принят ремонт');
   }
 }
+const rest = LESSONS.find(l => l.id === 'restconf');
+const [headers, payload] = rest.example.split('\n\n');
+if (!headers.includes('Content-Length: ' + Buffer.byteLength(payload)) || !JSON.parse(payload)['ietf-interfaces:interface']) B('restconf', 'тело запроса');
+const label = new RegExp(rest.steps.find(s => s.c === 'show interfaces description').out);
+if (label.test('Gi0/1 up up OFFICE-A WRONG')) B('restconf', 'лишний текст в описании');
 cl.tasks.forEach((t, k) => { const g = GUIDE[t.id]; if (!g) return B(t.id, 'нет разбора'); if (!LESSONS.some(l => l.id === g.les)) B(t.id, 'урок', g.les); const n = S.make(cl, k); S.fault(n, t.apply); S.mark(n); for (const p of g.plan) if (p.c) run(n, p.dev, p.c, t.id + ' план'); for (const h of g.how) if (h[2]) run(n, h[1], h[2], t.id + ' разбор'); if (t.fix.KASSA) { Object.assign(n.d.KASSA.pc, t.fix.KASSA); n.touch(); } for (const x of S.checks(cl, k)) if (!n.test(x)) B(t.id, 'по разбору не чинится:', x.n); });
 console.log('ошибок:', bad); process.exitCode = bad ? 1 : 0;
 
