@@ -492,6 +492,80 @@ const autoLab = practice('automation', 'sites', ['Автоматизация с�
   ], ['Сними состояние, проверь план, начни с одного устройства и сравни результат с исходным.', 'Capture state, review the plan, start with one device and compare the result with the baseline.']);
 autoLab.g = ['Автоматизация', 'Automation'];
 
+/* На экране разбираем фрагменты запросов. В консоли выполняем только IOS. */
+const apiUp = d => see(d, 'show ip interface brief', 'GigabitEthernet0/1 +10\\.12\\.0\\.' + d[1] + ' .*up +up',
+  ['Найди стык офисов и проверь обе колонки состояния.', 'Find the office link and check both status columns.'],
+  ['На Gi0/1 линия и протокол подняты. Сохрани этот результат для сравнения.', 'Gi0/1 is up/up. Keep this baseline for comparison.']);
+const apiLabel = (d, label, hide = 0) => set(d, 'interface GigabitEthernet0/1\ndescription ' + label,
+  linesOn(d, 'interface GigabitEthernet0/1', 'description ' + label, 'ip address 10.12.0.' + d[1] + ' 255.255.255.252'),
+  ['Воспроизведи изменение в IOS. На Gi0/1 задай описание ' + label + ', сохрани адрес.', 'Reproduce the change in IOS. Set Gi0/1 description to ' + label + ' and keep its address.'],
+  ['Описание и адрес проверены на одном интерфейсе.', 'Both the description and the address match on the same interface.'], hide);
+const apiRead = (d, label) => see(d, 'show interfaces description', 'Gi0/1 +up +up +' + label + '[ \\t]*(?:\\r?\\n|$)',
+  ['Прочитай описания портов на ' + d + '. Проверь и состояние линии.', 'Read interface descriptions on ' + d + ' and check link state.'],
+  ['В строке Gi0/1 видны up/up и ожидаемая подпись.', 'The Gi0/1 row shows up/up and the expected description.']);
+const apiPing = () => see('R2', 'ping 10.12.0.1', 'Success rate is (80|100)',
+  ['Проверь доступность адреса R1 со стороны R2.', 'Test the R1 address from R2.'],
+  ['Ответ пришёл с другой стороны стыка. Для проверки приложения нужен отдельный тест.', 'The far end replied. An application still needs its own test.']);
+function apiLab(id, title, sub, intro, source, example, steps, sum) {
+  const lab = practice(id, 'sites', title, sub, [...intro, source],
+    ['R1 и R2 соединены через Gi0/1. Запросы и ответы даны как примеры. В терминале работает IOS.', 'R1 and R2 share a link on Gi0/1. Requests and replies are examples. The terminal runs IOS.'], steps, sum);
+  lab.g = autoLab.g; lab.example = example;
+  return lab;
+}
+const apiLabs = [
+  apiLab('yang', ['YANG и данные интерфейса', 'YANG and interface data'], ['От модели до состояния линии', 'From schema to link state'],
+    ['Во фрагменте ответа мониторинга enabled=true, но офис жалуется на связь. YANG задаёт структуру и типы данных. В модели ietf-interfaces список interface имеет ключ name. У листа oper-status стоит config false, его значение сообщает устройство.', 'The monitoring excerpt shows enabled=true but the office reports an outage. YANG defines structure and types. In ietf-interfaces the interface list is keyed by name. The device reports oper-status, a config false leaf.'],
+    ['RFC 8343', 'https://www.rfc-editor.org/rfc/rfc8343#section-4'],
+    '{"ietf-interfaces:interfaces": {\n  "interface": [{\n    "name": "GigabitEthernet0/1",\n    "enabled": true,\n    "oper-status": "down"\n  }]\n}}', [
+      decide('Что задаёт допустимые поля этого JSON?', 'What defines the fields allowed in this JSON?', 'YANG', 'HTTPS', 'Модель задаёт типы и ограничения.', 'The model defines types and constraints.', 'HTTPS отвечает за передачу.', 'HTTPS transports data.'),
+      decide('Как представлен список interface в JSON?', 'How is the interface list represented in JSON?', '[{...}]', '"Gi0/1"', 'Даже один элемент находится в массиве.', 'Even one entry is inside an array.', 'Строка не содержит полей записи.', 'A string cannot hold the entry fields.'),
+      decide('Как выбрать одну запись в этом списке?', 'Which key identifies one entry?', 'name', 'description', 'Имя однозначно определяет интерфейс.', 'The name identifies the interface.', 'Описания могут повторяться.', 'Descriptions may repeat.'),
+      decide('Выбери JSON для логического значения enabled.', 'Choose the JSON Boolean for enabled.', 'true', '"true"', 'Логические значения пишутся без кавычек.', 'Booleans have no quotes.', 'В кавычках это строка.', 'Quotes turn it into a string.'),
+      decide('Какое поле нельзя записать в конфигурацию?', 'Which field cannot be written as configuration?', 'oper-status', 'enabled', 'Это наблюдаемое состояние.', 'This is observed state.', 'enabled задаёт административное состояние.', 'enabled controls administrative state.'),
+      decide('В старом снимке enabled=true, oper-status=down. Что было с линией?', 'The old snapshot says enabled=true, oper-status=down. What was the link state?', 'down', 'up', 'Порт включён, но связь не поднялась.', 'The interface was enabled but not operational.', 'Разрешение работы не гарантирует сигнал.', 'Being enabled does not guarantee a signal.'),
+      apiUp('R1'), apiUp('R2'), apiPing()
+    ], ['Сравни время снимка, состояние обоих концов и ответ на трафик.', 'Compare snapshot time, both ends and traffic results.']),
+  apiLab('ansible', ['Ansible для Cisco IOS', 'Ansible for Cisco IOS'], ['Выкати изменение на два роутера', 'Roll out a change to two routers'],
+    ['В inventory группа edge содержит R1 и R2. Для каждого задана переменная peer с именем соседа. Ниже задача плейбука. Сначала проверь один узел через ansible-playbook edge.yml --limit R1 --check --diff. Затем примени без --check и проверь результат.', 'Inventory group edge contains R1 and R2. Each host has a peer variable naming its neighbor. Here is one playbook task. Preview one host with ansible-playbook edge.yml --limit R1 --check --diff. Then apply without --check and verify.'],
+    ['Ansible · ios_interfaces', 'https://docs.ansible.com/ansible/latest/collections/cisco/ios/ios_interfaces_module.html'],
+    '- cisco.ios.ios_interfaces:\n    config:\n      - name: GigabitEthernet0/1\n        description: "TO-{{ peer }}"\n    state: merged', [
+      apiUp('R1'),
+      decide('Как ограничить запуск одним узлом из группы edge?', 'How do you target one host in edge?', '--limit R1', '--tags R1', 'Limit сужает набор узлов.', 'Limit narrows the host set.', 'Теги выбирают задачи.', 'Tags select tasks.'),
+      decide('Какой режим покажет прогноз без применения у поддерживаемого модуля?', 'Which option previews changes for a supported module?', '--check', '--diff', 'Check mode моделирует применение.', 'Check mode simulates a run.', 'Diff показывает различия и сам по себе допускает запись.', 'Diff shows differences and by itself allows writes.'),
+      decide('На R1 peer равен R2. Что получится из TO-{{ peer }}?', 'On R1 peer is R2. What does TO-{{ peer }} render as?', 'TO-R2', 'TO-R1', 'Подставляется значение переменной соседа.', 'The neighbor variable supplies the value.', 'R1 это текущий узел.', 'R1 is the current host.'),
+      decide('Какой state добавит указанную настройку с сохранением остальных?', 'Which state merges the requested setting with existing configuration?', 'merged', 'deleted', 'Merged объединяет настройки ресурса.', 'Merged combines the resource settings.', 'Deleted удаляет настройки.', 'Deleted removes settings.'),
+      apiLabel('R1','TO-R2'), apiRead('R1','TO-R2'), apiLabel('R2','TO-R1',1), apiRead('R2','TO-R1'),
+      decide('Повторный прогон той же задачи без расхождений. Что ожидаешь от идемпотентного модуля?', 'Run the same task again with no drift. What should an idempotent module report?', 'changed=false', 'changed=true', 'Целевое состояние уже достигнуто.', 'The target state already holds.', 'Проверь нормализацию данных и изменения между запусками.', 'Check normalization and changes between runs.'), apiPing()
+    ], ['Ограничь охват, проверь разницу, примени и повтори проверку.', 'Limit scope, inspect the diff, apply and verify again.']),
+  apiLab('netconf', ['NETCONF и candidate', 'NETCONF and candidate'], ['Проверь правку до commit', 'Check a change before commit'],
+    ['Сервер объявил :candidate, :writable-running и :validate в hello. Команда хочет добавить описание на R1. Перед правкой проверь, что в общей candidate нет чужих изменений. Ниже фрагмент RPC чтения. message-id связывает запрос с ответом.', 'The server advertised :candidate, :writable-running and :validate in hello. The team wants to label R1. Check the shared candidate for pending edits by others first. This read RPC uses message-id to match the reply.'],
+    ['RFC 6241', 'https://www.rfc-editor.org/rfc/rfc6241#section-8.3'],
+    '<rpc message-id="17"\n xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">\n  <get-config>\n    <source><running/></source>\n  </get-config>\n</rpc>', [
+      decide('Где проверить поддержку candidate?', 'Where do you check candidate support?', '<hello>', '<close-session>', 'В hello стороны сообщают возможности.', 'Peers advertise capabilities in hello.', 'Эта операция завершает сессию.', 'That operation ends the session.'),
+      decide('Как прочитать только конфигурацию running?', 'How do you read only running configuration?', '<get-config>', '<get>', 'Источник указан в source.', 'The source selects the datastore.', 'Get также возвращает данные состояния.', 'Get also returns state data.'),
+      decide('Запрос имеет message-id="17". Как узнать его ответ?', 'The RPC has message-id="17". Which reply matches?', '<rpc-reply message-id="17">', '<rpc-reply message-id="18">', 'Сервер повторяет идентификатор запроса.', 'The server echoes the request ID.', 'Этот ответ относится к другому RPC.', 'This is another RPC response.'),
+      apiUp('R1'),
+      decide('Как заблокировать candidate на время правки?', 'How do you lock candidate while editing?', '<lock>', '<copy-config>', 'После получения блокировки проверь содержимое candidate.', 'Inspect candidate after acquiring the lock.', 'Копирование меняет содержимое хранилища.', 'Copying changes datastore content.'),
+      decide('Куда направить edit-config для подготовки без немедленного применения?', 'Which edit-config target stages the change?', '<candidate/>', '<running/>', 'Изменение ждёт commit.', 'The change awaits commit.', 'Запись в running сразу меняет активную конфигурацию.', 'Writing running changes active configuration immediately.'),
+      decide('После validate пришёл rpc-error с invalid-value. Что сделать первым?', 'Validate returns rpc-error with invalid-value. What should you inspect first?', 'error-path / error-info', '<commit/>', 'Если сервер прислал детали, найди неверное поле и повтори проверку.', 'Use available error details to correct the field and validate again.', 'Не применяй правку с ошибкой.', 'Do not commit an invalid change.'),
+      decide('Исправленная candidate проверена. Что применит её?', 'The corrected candidate passed validation. What applies it?', '<commit/>', '<unlock>', 'Commit переносит candidate в running. Затем сними блокировку.', 'Commit applies candidate to running. Release the lock afterwards.', 'Unlock снимает блокировку без применения.', 'Unlock releases the lock without committing.'),
+      apiLabel('R1','OFFICE-B'), apiRead('R1','OFFICE-B'), apiPing()
+    ], ['Проверь возможности и чужие изменения, проверь candidate, примени и перечитай running.', 'Check capabilities and pending edits, validate candidate, commit and read running again.']),
+  apiLab('restconf', ['RESTCONF и HTTP', 'RESTCONF and HTTP'], ['Обнови описание без перезаписи порта', 'Update a description without replacing the port'],
+    ['Устройство поддерживает ietf-interfaces и обычный PATCH. Ниже пример изменения на R2 через HTTPS. Ключ списка содержит косую черту, её кодируют как %2F. При наличии сильного ETag передай его в If-Match, чтобы заметить чужую правку.', 'The device supports ietf-interfaces and plain PATCH. This example changes R2 over HTTPS. Encode the slash inside the list key as %2F. When a strong ETag is available, send it in If-Match to detect a concurrent edit.'],
+    ['RFC 8040', 'https://www.rfc-editor.org/rfc/rfc8040#section-4.6'],
+    'PATCH /restconf/data/ietf-interfaces:interfaces/interface=GigabitEthernet0%2F1 HTTP/1.1\nHost: r2.example\nContent-Type: application/yang-data+json\nIf-Match: "r7"\nContent-Length: 93\n\n{"ietf-interfaces:interface":[{\n  "name":"GigabitEthernet0/1",\n  "description":"OFFICE-A"\n}]}', [
+      apiUp('R2'),
+      decide('Каким методом получить ресурс и текущий ETag?', 'Which method retrieves the resource and current ETag?', 'GET', 'DELETE', 'Сохрани исходное значение для сравнения.', 'Keep the original value for comparison.', 'Delete удаляет ресурс.', 'Delete removes the resource.'),
+      decide('Как записать ключ Gi0/1 внутри одного сегмента URI?', 'How do you encode the key Gi0/1 in a single URI segment?', 'Gi0%2F1', 'Gi0/1', 'Кодируется разделитель внутри ключа. Используй полное имя из ответа сервера.', 'Encode the slash inside the key. Use the full name returned by the server.', 'Косая черта разделит путь на сегменты.', 'A raw slash splits the path.'),
+      decide('Какой заголовок задаёт формат тела запроса?', 'Which header declares the request body format?', 'Content-Type', 'Accept', 'Для JSON в примере это application/yang-data+json.', 'The example uses application/yang-data+json.', 'Accept задаёт желаемый формат ответа.', 'Accept specifies the preferred response format.'),
+      decide('По URI интерфейса из примера нужно изменить только description. Какой метод выбрать?', 'At the interface URI shown above, change only its description. Which method fits?', 'PATCH', 'PUT', 'Обычный PATCH объединяет присланные данные с ресурсом.', 'Plain PATCH merges supplied data into the resource.', 'PUT заменяет целевой ресурс целиком.', 'PUT replaces the target resource.'),
+      decide('С If-Match получен 412 Precondition Failed. Как продолжить?', 'If-Match returns 412 Precondition Failed. What next?', 'GET', 'PATCH without If-Match', 'Перечитай ресурс и сравни изменения перед повтором.', 'Read again and compare changes before retrying.', 'Так можно затереть чужую правку.', 'That could overwrite someone else’s change.'),
+      decide('Повторный PATCH вернул 204. Что в теле ответа?', 'The retried PATCH returns 204. What is in the body?', 'No content', 'JSON', 'Успех без тела. Перечитай значение отдельно.', 'Success with no body. Read the value separately.', 'При 204 тела нет.', 'A 204 response has no body.'),
+      apiLabel('R2','OFFICE-A'), apiRead('R2','OFFICE-A'), apiPing()
+    ], ['Сверь ключ, версию ресурса и новое значение, затем проверь трафик.', 'Verify the key, resource version and new value, then test traffic.'])
+];
+
 G.LESSONS = [
   { id: 'start', min: 2, t: ['Как устроена игра', 'How the game works'], sub: ['Одна поломка от звонка до сохранения', 'One fault, from the call to the save'], k: 1, apply: { SW1: 'interface Fa0/2\n shutdown' },
     read: [
@@ -835,7 +909,7 @@ G.LESSONS = [
       see('LAP1', 'ipconfig', '10\\.0\\.20\\.', ['Проверь адрес ноутбука.', 'Check the laptop address.'], ['Адрес из 10.0.20.0/24 подтверждает выбор клиентской сети.', 'An address in 10.0.20.0/24 confirms the client network.']),
       verifyPC('10.0.20.1', 'LAP1')
     ], ['Policy Tag связывает WLAN с Policy Profile. Проверяй назначение тега на конкретной точке.', 'A policy tag maps a WLAN to a policy profile. Verify the tag assigned to the specific AP.']),
-  ...routingPractice, ...securityPractice, addressingLab, ...servicesPractice, wireLab, airLab, autoLab,
+  ...routingPractice, ...securityPractice, addressingLab, ...servicesPractice, wireLab, airLab, autoLab, ...apiLabs,
 ];
 
 /* По тикетам: les урок к теме, plan до ремонта (без ответа), lost лишний шаг после потери настроек, how/why/not/real разбор после */

@@ -46,3 +46,10 @@
 - Cisco о [маршрутизации между VLAN](https://www.cisco.com/c/en/us/support/docs/lan-switching/inter-vlan-routing/14976-50.html), [выборе маршрута](https://www.cisco.com/c/en/us/support/docs/ip/enhanced-interior-gateway-routing-protocol-eigrp/8651-21.html) и [MACFLAP](https://www.cisco.com/c/en/us/support/docs/ip/syslog/221140-troubleshoot-mac-address-flap-notificati.html).
 - Cisco о [DAI](https://www.cisco.com/c/en/us/support/docs/switches/lan-switch-software/222274-troubleshoot-dynamic-arp-inspection-dai.pdf), [SSH](https://www.cisco.com/c/en/us/support/docs/security-vpn/secure-shell-ssh/19143-ssh-faq.pdf), [QoS](https://www.cisco.com/c/en/us/td/docs/routers/ios/config/17-x/qos/b-quality-of-service/m_qos-scheduling.html) и [копировании конфигураций](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/fundamentals/command/Cisco_IOS_Configuration_Fundamentals_Command_Reference/C_commands.html).
 - [PATCH](https://www.rfc-editor.org/rfc/rfc5789), [terraform plan](https://developer.hashicorp.com/terraform/cli/commands/plan), [режим проверки Ansible](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_checkmode.html).
+
+## Автоматизация сети
+После вводного урока добавлены четыре практикума, всего в игре 41 урок. В поле example хранятся фрагменты данных и запросов. Игра показывает их как текст. Для настройки и проверки используется IOS в сети sites. Внешние службы не вызываются.
+- yang. Снимок интерфейса, конфигурация и фактическое состояние. [RFC 8343](https://www.rfc-editor.org/rfc/rfc8343#section-4), [RFC 7951](https://www.rfc-editor.org/rfc/rfc7951#section-5.4).
+- ansible. Переменные, выбор узла, check, diff и повторное применение. [ios_interfaces](https://docs.ansible.com/ansible/latest/collections/cisco/ios/ios_interfaces_module.html).
+- netconf. Возможности сервера, блокировка, проверка candidate и commit. [RFC 6241](https://www.rfc-editor.org/rfc/rfc6241#section-8.3).
+- restconf. Ключ в пути, обычный PATCH, If-Match, 412 и 204. [RFC 8040](https://www.rfc-editor.org/rfc/rfc8040#section-4.6).
