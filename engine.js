@@ -20,6 +20,8 @@ const iid = s => { let o = ''; for (let k = 0; k < 4; k++) { let h = 2166136261 
 const ip2n = s => s.includes(':') ? num6(s) : s.split('.').reduce((a, b) => a * 256 + +b, 0);
 const n2ip = n => typeof n === 'bigint' ? str6(n) : [24, 16, 8, 0].map(s => Math.floor(n / 2 ** s) % 256).join('.');
 const isIp = s => /^\d{1,3}(\.\d{1,3}){3}$/.test(s) && s.split('.').every(x => +x < 256);
+const interfaceIp = ip => isIp(ip) && (first => first > 0 && first !== 127 && first < 224)(+ip.split('.')[0]);
+const reservedVlan = v => v === 1 || v >= 1002 && v <= 1005;
 const l2m = l => n2ip(l ? 2 ** 32 - 2 ** (32 - l) : 0);
 const m2l = m => { for (let l = 0; l <= 32; l++) if (l2m(l) === m) return l; return -1; };
 const base = (n, l) => { if (typeof n === 'bigint') { const k = BigInt(128 - l); return n >> k << k; } return n - n % 2 ** (32 - l); };
@@ -269,7 +271,7 @@ class Net {
   avl(n, i) { const w = this.dx?.[n + '|' + i]?.vlan; if (w) return w; const m = this.L(this.pcfg(n, i), /^switchport access vlan (\d+)/); return m ? +m[1] : 1; }
   nat1(n, i) { const m = this.L(this.pcfg(n, i), /^switchport trunk native vlan (\d+)/); return m ? +m[1] : 1; }
   allowed(n, i) { const m = this.L(this.pcfg(n, i), /^switchport trunk allowed vlan (\S+)/); return m ? vlist(m[1]) : null; }
-  hasV(n, v) { if (v === 1 || this.d[n].dumb) return true; const s = this.sec(n, 'vlan ' + v); return !!s && !this.L(s, /^(shutdown|state suspend)$/); }
+  hasV(n, v) { if (v === 1 || this.d[n].dumb) return true; if (reservedVlan(v)) return false; const s = this.sec(n, 'vlan ' + v); return !!s && !this.L(s, /^(shutdown|state suspend)$/); }
   /* сессии SPAN: { id: { src: [{ i | v, dir }], dst, rep } }. Порт назначения обычные кадры не носит */
   spans(n) {
     const o = {}; for (const l of this.d[n].g) { if (l[0] !== 'm') continue; const m = /^monitor session (\d+) (source|destination) (interface|vlan) (\S+)(?: (.+))?$/.exec(l); if (!m) continue; const s = o[m[1]] ||= { src: [], dst: null }; if (m[2][0] === 'd') { s.dst = m[4]; s.rep = m[5]?.startsWith('encap'); } else for (const x of m[3] === 'vlan' ? vlist(m[4]) : [m[4]]) s.src.push({ [m[3] === 'vlan' ? 'v' : 'i']: x, dir: m[5] || 'both' }); }
@@ -392,9 +394,9 @@ class Net {
   }
   build(n) {
     const d = this.d[n], r = [];
-    if (d.pc) return [{ dev: n, n: 'Ethernet0', ...(this.pvl(n) ? { kind: 'sub', par: 'Ethernet0', vlan: this.pvl(n) } : { kind: 'phys' }), ip: d.pc.dhcp ? null : d.pc.ip, len: d.pc.len, up: this.up(n, 'Ethernet0'), s: { l: [] }, v6: this.v6 ? this.pc6(n) : [] }];
+    if (d.pc) return [{ dev: n, n: 'Ethernet0', ...(this.pvl(n) ? { kind: 'sub', par: 'Ethernet0', vlan: this.pvl(n) } : { kind: 'phys' }), ip: d.pc.dhcp || !interfaceIp(d.pc.ip) ? null : d.pc.ip, len: d.pc.len, up: this.up(n, 'Ethernet0'), s: { l: [] }, v6: this.v6 ? this.pc6(n) : [] }];
     for (const s of d.s) {
-      const m = /^interface (\S+)$/.exec(s.h); if (!m) continue; const i = m[1], a = this.L(s, /^ip address (\S+) (\S+)$/);
+      const m = /^interface (\S+)$/.exec(s.h); if (!m) continue; const i = m[1], addr = this.L(s, /^ip address (\S+) (\S+)$/), a = addr && interfaceIp(addr[1]) ? addr : null;
       const f = { dev: n, n: i, s, ip: a ? a[1] : null, len: a ? m2l(a[2]) : 0, adm: !this.L(s, /^shutdown$/) };
       const g = re => this.L(s, re)?.[1];
       f.in = g(/^ip access-group (\S+) in/); f.out = g(/^ip access-group (\S+) out/); f.nat = g(/^ip nat (inside|outside)/); f.mss = +g(/^ip tcp adjust-mss (\d+)/) || 0;
@@ -580,7 +582,9 @@ class Net {
         if (ms && p.mss) p.mss = Math.min(p.mss, ms);
       }
       clear = false;
+      if (!inF && !v6 && d.pc && /^127\./.test(p.dst)) { p.src ||= p.dst; return { ok: true, dev: n, p, hops, path, srcs, slow, crc, inF }; }
       if (this.local(n, p.dst) && !(v6 && p.oif && !k && !this.own6(this.iface(n, p.oif), p.dst))) { p.src ||= p.dst; return { ok: true, dev: n, p, hops, path, srcs, slow, crc, inF }; }
+      if (!v6 && (!interfaceIp(p.dst) || p.src && !interfaceIp(p.src))) return no('martian', n);
       if (inF && !(v6 ? this.routes6(n) : this.routes(n))) return no('nofwd', n); if (v6 && inF && (lla(p.src) || lla(p.dst))) return no('scope', n);
       if (inF && p.ttl && --p.ttl < 1) return no('ttl', n);
       const r = this.look(n, p.dst, p.src, p.oif); if (!r) return no('noroute', n);
@@ -1411,5 +1415,5 @@ Net.T = {
   snmp(a, b, c, t) { return this.snmpTry(a, b, c, t[4] === 'rw') === ''; }, nosnmp(a, b, c, t) { return this.snmpTry(a, b, c, t[4] === 'rw') !== ''; }, trap(a, b) { return this.traps(a).some(x => x.ok && x.dev === b); },
   vpn(a, b) { if (!this.vpn?.[a]) return false; const r = this.talk(a, this.ipOf(b)); return r.ok && r.f.dev === b && r.f.path[1] === this.vpn[a].srv; }, novpn(a) { return !this.vpn?.[a]; },
 };
-G.NetSim = { pw5, pw7, un7, pwx, pwEq, NOW, SEV, sevOf, DSCP, dscpN, is6, isIp6, num6, str6, can6, pfx6, lla, ula, eui, ace6, ace6Hit, IC6, Net, OPT, cfgEq, bare, ip2n, n2ip, isIp, l2m, m2l, base, inNet, normIf, shIf, vlist, vstr, ace, aceHit, aclWalk, PORTS, PN, TYPES };
+G.NetSim = { interfaceIp, reservedVlan, pw5, pw7, un7, pwx, pwEq, NOW, SEV, sevOf, DSCP, dscpN, is6, isIp6, num6, str6, can6, pfx6, lla, ula, eui, ace6, ace6Hit, IC6, Net, OPT, cfgEq, bare, ip2n, n2ip, isIp, l2m, m2l, base, inNet, normIf, shIf, vlist, vstr, ace, aceHit, aclWalk, PORTS, PN, TYPES };
 })(typeof window === 'undefined' ? globalThis : window);

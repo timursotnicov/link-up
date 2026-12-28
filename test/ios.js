@@ -86,4 +86,27 @@ for (const c of ['show vtp status', 'show spanning-tree summary', 'show errdisab
   r('conf t; class-map A; exit; class-map B; exit; policy-map BAD; class A; priority percent 80; class B; bandwidth percent 60; end');
   ok('QoS >100', /exceeds/.test(r('conf t; int gi0/1; service-policy output BAD')));
 }
+
+{
+  const x = B(); base(x);
+  for (const ip of ['0.1.2.1', '127.1.1.1', '224.1.1.1', '239.255.1.1']) {
+    const msg = x.go('R1', 'conf t; int gi0/1; ip address ' + ip + ' 255.255.255.0');
+    x.go('R1', 'end');
+    ok('reject ' + ip, /Invalid IP/.test(msg) && x.go('R1', 'show ip route connected').includes('192.0.2.1/32'), msg);
+  }
+  for (const id of [1, 1002, 1003, 1004, 1005]) {
+    x.go('SW1', 'conf t; vlan ' + id + '; name TEST; end');
+    const rows = x.go('SW1', 'show vlan brief').split('\n').filter(l => l.startsWith(id + ' '));
+    ok('default VLAN ' + id, rows.length === 1 && !rows[0].includes('TEST'), rows);
+  }
+  x.go('R1', 'conf t; ip route 0.0.0.0 0.0.0.0 192.0.2.2; end');
+  for (const ip of ['127.0.0.1', '127.1.1.2', '224.1.1.1', '0.1.2.1']) {
+    const out = x.go('R1', 'ping ' + ip);
+    const f = x.net.S.fwd('R1', { dst: ip, proto: 'icmp', size: 100 });
+    ok('martian ' + ip, /Success rate is 0 percent/.test(out) && f.path.length === 1, out);
+  }
+  ok('IOS repeat limit', /Simulator limit/.test(x.go('R1', 'ping 192.0.2.2 repeat 101')));
+  ok('leading zero reserved VLAN', /reserved/.test(x.go('SW1', 'conf t; int gi0/2; switchport access vlan 01002')) && !/vlan 01002/.test(x.go('SW1', 'end; show run')));
+  ok('show vlan id 1002', /fddi-default/.test(x.go('SW1', 'show vlan id 1002')));
+}
 console.log(bad ? 'ошибок ' + bad : 'всё сошлось'); process.exit(bad ? 1 : 0);

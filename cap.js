@@ -122,7 +122,7 @@ class Wire {
   ping(n, dst, o = {}) { this.act(n, () => this.ping_(n, dst, o)); }
   ping_(n, dst, { count, size, df, src, oif, cold: ic } = {}) { const V = is6(dst), H = V ? 48 : 28;
     this.iosCold = ic;
-    if (!this.ready(n, dst) || this.me(n, dst)) return; const os = this.os(n), ios = os === 'ios', tot = ios ? size || 100 : (size ?? (os === 'win' ? 32 : 56)) + H, N = Math.min(count || (ios ? 5 : 4), os === 'win' ? 20 : 10), id = os === 'win' ? 1 : this.num('ping' + n, this.net.d[n].idx * 311);
+    if (!this.ready(n, dst) || this.me(n, dst)) return; const os = this.os(n), ios = os === 'ios', tot = ios ? size || 100 : (size ?? (os === 'win' ? 32 : 56)) + H, N = Math.min(count || (ios ? 5 : 4), 100), id = os === 'win' ? 1 : this.num('ping' + n, this.net.d[n].idx * 311);
     if (df && !ios && tot > 1500) return; this.tries = os === 'win' ? 3 : 1;
     for (let i = 0; i < N; i++) {
       const seq = os === 'win' ? this.num('seq' + n) : os === 'linux' ? i + 1 : i, sess = [], q = { type: V ? 128 : 8, code: 0, id, seq, n: tot - H }, cold = ios && !i && this.iosCold;
@@ -232,18 +232,18 @@ class Wire {
 
   /* команда, которую набрали на компьютере. Для IOS то же делает cli.js: ping, traceroute, telnet, ssh */
   cmd(n, line) {
-    const N = this.net, w = line.trim().replace(/^sudo\s+/, '').replace(/^(ipconfig|ping|tracert)(?=[/-])/i, '$1 ').split(/\s+/), k = w.shift().toLowerCase().replace(/\.exe$/, ''), val = this.os(n) === 'win' ? /^[-\/][nlwihcsWMtIqm]$/i : /^-[nlwihcsWMtIqm]$/, fam = /6$/.test(k) || w.includes('-6') ? 6 : w.includes('-4') || k === 'ping' && this.os(n) === 'mac' ? 4 : 0, a = w.filter((x, i) => !/^[-/@+]/.test(x) && !(val.test(w[i - 1] || '') && /^(ping|trace|nc)/.test(k))), opt = o => { const i = w.indexOf(o); return i < 0 ? undefined : w[i + 1]; };
+    const N = this.net, w = line.trim().replace(/^sudo\s+/, '').replace(/^(ipconfig|ping|tracert)(?=[/-])/i, '$1 ').split(/\s+/), k = w.shift().toLowerCase().replace(/\.exe$/, ''), cliOs = N.b.dev[n].os || 'win', winCli = cliOs === 'win', val = winCli ? /^[-\/][nlwihcsWMtIqm]$/i : cliOs === 'mac' ? /^-[AaDdfnoQqRrv46]*[bcGghIiklMmPpSsTtWzK]$/ : /^-[46aAbBdDfhLnOqrRUvV]*[cCeFiIlmMNpQsStTwWH]$/, fam = /6$/.test(k) || w.includes('-6') ? 6 : w.includes('-4') || k === 'ping' && cliOs === 'mac' ? 4 : 0, a = w.filter((x, i) => !/^[-/@+]/.test(x) && !(val.test(w[i - 1] || '') && /^(ping|trace|nc)/.test(k))), opt = o => { const i = w.indexOf(o); return i < 0 ? undefined : w[i + 1]; };
     if (k === 'ipconfig' && /^\/renew6/i.test(w[0] || '') || k === 'networksetup' && /^-setv6auto/i.test(w[0] || '')) return this.boot6(n);
     if (k === 'ipconfig' && /^\/renew/i.test(w[0] || '')) return this.dhcp(n, !!N.S.lease[n]);
     if (k === 'networksetup' && /^-setdhcp$/i.test(w[0] || '') || k === 'nmcli' && /\bup\b/.test(line)) { this.dhcp(n); return this.boot6(n); } if (!a.length) return;
-    if (k === 'ping' && this.os(n) === 'win') {
-      const i = w.findIndex(x => /^[-\/]n$/i.test(x));
-      if (i >= 0) {
-        if (!/^\d+$/.test(w[i + 1] || '') || +w[i + 1] < 1 || +w[i + 1] > 4294967295) return;
-        w[i] = '-n';
-      }
+    if (k === 'ping' || k === 'ping6') {
+      const opts = S.pingOptions(w, winCli, cliOs);
+      if (opts.error) return;
+      return this.act(n, () => {
+        const ip = this.pick(this.dns_(n, a[0].replace(/%\w+$/, '')), fam);
+        if (ip) this.ping_(n, ip, { ...opts, df: w.some(x => /^[-/]f$/i.test(x)) || w.includes('-D') || opt('-M') === 'do' });
+      });
     }
-    if (k === 'ping' || k === 'ping6') return this.act(n, () => { const ip = this.pick(this.dns_(n, a[0].replace(/%\w+$/, '')), fam); if (ip) this.ping_(n, ip, { count: +(opt('-n') || opt('-c')) || 0, size: +(opt('-l') || opt('-s')) || undefined, df: w.some(x => /^[-/]f$/i.test(x)) || w.includes('-D') || opt('-M') === 'do' }); });
     if (/^trace/.test(k) || k === 'tracert') return this.trace(n, a[0], { fam });
     if (k === 'nslookup' || k === 'dig') { const s = k === 'dig' ? w.find(x => x[0] === '@')?.slice(1) : a[1], T = /^(a|aaaa|cname|ptr)$/i, ty = (k === 'dig' ? a.find(x => T.test(x)) : /=(\w+)$/.exec(w.find(x => /^-(q|t)\w*=/i.test(x)) || '')?.[1])?.toUpperCase(), h = a.find(x => !/^(A|AAAA|CNAME|PTR|IN)$/i.test(x)); return h && this.dns(n, h, s && (isIp(s) || isIp6(s)) ? [is6(s) ? can6(s) : s] : undefined, ty); }
     if (k === 'curl') { const u = a.filter(x => x[0] !== '-')[0] || ''; return this.web(n, isIp6(u) ? u : u.replace(/^(https?:\/\/(?:\[[^\]]+\]|[^\/:]+)|\[[^\]]+\]|[^\/:]+):\d+/, '$1'), { port: +(!isIp6(u) && /^(?:https?:\/\/)?(?:\[[^\]]*\]|[^\/:\[]+):(\d+)(?=[/?#]|$)/.exec(u)?.[1] || (/^https:/.test(u) ? 443 : 80)) }); } if (k === 'ssh') return this.web(n, a.at(-1), { port: 22 }); if (k === 'telnet') return this.web(n, a[0], { port: +(a[1] || 23) }); if (k === 'nc' && +a[1]) return this.web(n, a[0], { port: +a[1] });

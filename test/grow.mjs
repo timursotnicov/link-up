@@ -11,5 +11,13 @@ for (let i = 1; i <= 8; i++) {
   if (await p.evaluate(() => GAME.S.docs.c_coffee.k) !== i) bad('счёт', i);
 }
 await p.click('#sheet [data-act=shut]'); await p.waitForSelector('.gr'); await shot(p, 'g8'); if (await p.locator('.gr .gp').count() !== 1) bad('несделанный выбор вывески не предложен'); await p.click('.gr [data-act$=":b"]'); if (await p.locator('.gr .gp').count()) bad('выбор не закрылся'); await shot(p, 'g8b');
-for (const d of await p.locator('.jr summary').all()) await d.click(); if (await p.locator('.jr .gp').count() !== 2) bad('в журнале нет смены выбора'); await p.reload(); await p.waitForSelector('.gr'); if (JSON.stringify(await p.evaluate(() => GAME.S.docs.c_coffee.pick)) !== '{"4":"b","6":"b"}') bad('выбор после перезагрузки');
+const entries = p.locator('.jr > details');
+if (await entries.count() !== 8) bad('в журнале должно быть 8 тикетов');
+for (const d of await entries.all()) await d.locator(':scope > summary').click();
+const review = entries.first().locator('.reviewSteps').first();
+await review.locator(':scope > summary').click();
+await review.locator('section:visible [data-turn="1"]').click();
+await review.locator('section:visible details summary').click();
+if (!await review.locator('section:visible details[open] p').isVisible()) bad('не открылось объяснение');
+if (await p.locator('.jr .gp').count() !== 2) bad('в журнале нет смены выбора'); await p.reload(); await p.waitForSelector('.gr'); if (JSON.stringify(await p.evaluate(() => GAME.S.docs.c_coffee.pick)) !== '{"4":"b","6":"b"}') bad('выбор после перезагрузки');
 await p.evaluate(() => GAME.go('clients')); await p.waitForSelector('.grid'); await shot(p, 'ghome'); await stop();
