@@ -23,16 +23,26 @@
 - Последней командой шага настройки ставь `end`: шаг ждёт выхода из режима настройки, иначе засчитается раньше последней строки. test/lessons.mjs это ловит, вводя команды по одной.
 - Шаг с `test` не должен быть пройден заранее, check-lessons это ловит.
 
-## Без урока, по важности для экзамена 28 января
+## 28.12.2026, группы 1-8
+Добавлено 17 уроков с 165 шагами, всего 37 уроков на русском и английском. Автоматизация и VLSM сочетают вопросы и проверку в консоли. Внешние API и инструменты не запускаются. При повторе по памяти лучший результат хранится в les.best по id урока. Помощь или неверный ответ снимают один самостоятельный шаг, повтор за опыт не засчитывается. Разбор открывается после завершения. У тикетов и проекта есть повторный просмотр через журнал.
+
+Темы практикумов
 1. Коммутация: транки и native VLAN, inter-VLAN (подынтерфейсы и SVI).
 2. Маршрутизация: таблица, AD и самый длинный префикс, статика и плавающий маршрут.
 3. Адреса: разбиение на подсети и VLSM.
 4. Безопасность: DHCP snooping, DAI, SSH и пароли, AAA и 802.1X.
 5. Службы: NTP, syslog, SNMP, QoS, копии конфигурации по TFTP/FTP, проброс портов и static NAT.
-6. Порты и кабели: duplex, счётчики ошибок, PoE. Кадры, ARP, TCP и UDP.
+6. Порты и кабели: duplex, счётчики ошибок, PoE. Кадры и ARP. TCP и UDP встречаются в уроках по службам.
 7. Wi-Fi: режимы точек, каналы.
 8. Автоматизация: JSON, REST, Ansible, Terraform, SDN (больше чтение и вопросы, чем консоль).
 Вне CCNA, но есть в тикетах: BGP, VRRP, VRF. Уроки после экзамена или по просьбе.
 Самым последним этапом: новые картинки школы (`campus`), косметика.
 
 Публикация: только из ветки `main`, порядок в AGENTS.md, раздел «Где правда».
+
+
+## Сверка практикумов и консоли
+- [Обратная зона IPv4](https://www.rfc-editor.org/rfc/rfc1035#section-3.5), [ipconfig macOS](https://github.com/apple-oss-distributions/bootp/blob/main/ipconfig.tproj/client.c). Интерактивный nslookup поддерживает имя или адрес, выбор сервера, типы A и AAAA, exit.
+- Cisco о [маршрутизации между VLAN](https://www.cisco.com/c/en/us/support/docs/lan-switching/inter-vlan-routing/14976-50.html), [выборе маршрута](https://www.cisco.com/c/en/us/support/docs/ip/enhanced-interior-gateway-routing-protocol-eigrp/8651-21.html) и [MACFLAP](https://www.cisco.com/c/en/us/support/docs/ip/syslog/221140-troubleshoot-mac-address-flap-notificati.html).
+- Cisco о [DAI](https://www.cisco.com/c/en/us/support/docs/switches/lan-switch-software/222274-troubleshoot-dynamic-arp-inspection-dai.pdf), [SSH](https://www.cisco.com/c/en/us/support/docs/security-vpn/secure-shell-ssh/19143-ssh-faq.pdf), [QoS](https://www.cisco.com/c/en/us/td/docs/routers/ios/config/17-x/qos/b-quality-of-service/m_qos-scheduling.html) и [копировании конфигураций](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/fundamentals/command/Cisco_IOS_Configuration_Fundamentals_Command_Reference/C_commands.html).
+- [PATCH](https://www.rfc-editor.org/rfc/rfc5789), [terraform plan](https://developer.hashicorp.com/terraform/cli/commands/plan), [режим проверки Ansible](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_checkmode.html).

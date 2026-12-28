@@ -650,7 +650,7 @@ class Net {
   talk(n, dst, o = {}) {
     if (is6(dst)) dst = can6(dst); const p = { src: o.src || null, dst, ...(o.oif ? { oif: o.oif } : {}), proto: o.proto || 'icmp', sport: o.sport || (o.proto === 'udp' && o.port === 123 ? 123 : 49152), dport: o.port || 0, size: o.size || 100, mss: o.mss }, sess = [];
     const f = this.fwd(n, p, sess); if (!f.ok) return { ok: false, st: 'fwd', f, sess };
-    const back = { ...f.p, src: f.p.dst, dst: f.p.src, sport: f.p.dport, dport: f.p.sport, est: 1 }; delete back.oif; if (lla(back.dst)) back.oif = f.inF?.n;
+    const back = { ...f.p, src: f.p.dst, dst: f.p.src, sport: f.p.dport, dport: f.p.sport, est: 1 }; if (o.replySize) back.size = o.replySize; delete back.oif; if (lla(back.dst)) back.oif = f.inF?.n;
     const r = this.fwd(f.dev, back, sess); if (!r.ok || r.dev !== n || r.p.src !== dst || p.proto !== 'icmp' && r.p.sport !== p.dport) return { ok: false, st: 'rev', f, r, sess };
     if (p.proto !== 'icmp' && !this.listens(f.dev, f.p, n, f)) return { ok: false, st: 'refused', f }; /* отказ тоже пакет: он должен найти дорогу обратно */
     return { ok: true, f, r, sess, mss: r.p.mss };
@@ -682,9 +682,10 @@ class Net {
     const a = this.talk(n, ip, { proto: 'tcp', port, mss: 1460 }); if (!a.ok) return a;
     let size = (a.mss || 1460) + 40;
     for (let k = 0; k < 4; k++) {
-      const b = this.talk(n, ip, { proto: 'tcp', port, size }); if (b.ok) return b;
+      const server = this.d[a.f.dev].pc;
+      const b = this.talk(n, ip, { proto: 'tcp', port, size: server?.largeReply ? 100 : size, replySize: size }); if (b.ok) return b;
       const q = b.st === 'fwd' ? b.f : b.r;
-      if (q?.why !== 'mtu' || q.tun || q.mute || q.mtu < 576 || !q.p.src || q.at !== n && !(x => x.ok && x.dev === (b.st === 'fwd' ? n : b.f.dev))(this.fwd(q.at, { src: q.inF?.ip || null, dst: q.p.src, proto: 'icmp', it: ['packet-too-big', 'unreachable'], est: 1 }, (b.sess || []).slice()))) return { ...b, st: 'big' };
+      if (q?.why !== 'mtu' || (q.tun && !server?.largeReply) || (b.st === 'rev' && server?.blockFragNeeded) || q.mute || q.mtu < 576 || !q.p.src || q.at !== n && !(x => x.ok && x.dev === (b.st === 'fwd' ? n : b.f.dev))(this.fwd(q.at, { src: q.inF?.ip || null, dst: q.p.src, proto: 'icmp', it: ['packet-too-big', 'unreachable'], est: 1 }, (b.sess || []).slice()))) return { ...b, st: 'big' };
       size = q.mtu;
     }
     return { ...a, ok: false, st: 'big' };
@@ -1039,9 +1040,9 @@ class Net {
   group(n, name) {
     const s = /^(radius|tacacs\+)$/.test(name) ? null : this.secs(n, /^aaa group server /).find(s => s.h.split(' ')[4] === name), p = s ? s.h.split(' ')[3].replace('+', '') : name.replace('+', ''); if (!s && !/^(radius|tacacs\+)$/.test(name)) return [];
     const gk = this.k0(this.gl(n, new RegExp(`^${p}-server key (.+)$`))?.[1]), si = this.L(s, new RegExp(`^ip ${p} source-interface (\\S+)`))?.[1] || this.gl(n, new RegExp(`^ip ${p} source-interface (\\S+)`))?.[1], R = p === 'radius', all = [];
-    for (const x of this.secs(n, new RegExp(`^${p} server `))) { const a = this.L(x, /^address ipv4 (\S+)(?: auth-port (\d+))?/); if (a) all.push({ p, name: x.h.split(' ')[2], ip: a[1], port: R ? +(a[2] || 1812) : +(this.L(x, /^port (\d+)/)?.[1] || 49), key: this.k0(this.L(x, /^key (.+)$/)?.[1]) || gk }); }
-    for (const l of this.d[n].g) { const m = l.startsWith(p + '-server host ') && /^\S+ host (\S+)(?: auth-port (\d+))?(?: acct-port \d+)?(?: key (.+))?$/.exec(l); if (m) all.push({ p, ip: m[1], port: R ? +(m[2] || 1645) : 49, key: this.k0(m[3]) || gk }); }
-    const L = !s ? all : s.l.flatMap(l => { const m = /^server name (\S+)/.exec(l), q = /^server (\d\S+)/.exec(l), v = /^server-private (\S+)(?: auth-port (\d+))?(?: acct-port \d+)?(?: key (.+))?$/.exec(l); return m ? all.filter(x => x.name === m[1]) : q ? all.filter(x => x.ip === q[1]).slice(0, 1) : v ? [{ p, ip: v[1], port: R ? +(v[2] || 1812) : 49, key: this.k0(v[3]) || gk }] : []; });
+    for (const x of this.secs(n, new RegExp(`^${p} server `))) { const a = this.L(x, /^address ipv4 (\S+)(?: auth-port (\d+))?(?: acct-port (\d+))?/); if (a) all.push({ p, name: x.h.split(' ')[2], ip: a[1], acct: R ? +(a[3] || 1813) : undefined, port: R ? +(a[2] || 1812) : +(this.L(x, /^port (\d+)/)?.[1] || 49), key: this.k0(this.L(x, /^key (.+)$/)?.[1]) || gk }); }
+    for (const l of this.d[n].g) { const m = l.startsWith(p + '-server host ') && /^\S+ host (\S+)(?: auth-port (\d+))?(?: acct-port (\d+))?(?: key (.+))?$/.exec(l); if (m) all.push({ p, ip: m[1], acct: R ? +(m[3] || 1646) : undefined, port: R ? +(m[2] || 1645) : 49, key: this.k0(m[4]) || gk }); }
+    const L = !s ? all : s.l.flatMap(l => { const m = /^server name (\S+)/.exec(l), q = /^server (\d\S+)/.exec(l), v = /^server-private (\S+)(?: auth-port (\d+))?(?: acct-port (\d+))?(?: key (.+))?$/.exec(l); return m ? all.filter(x => x.name === m[1]) : q ? all.filter(x => x.ip === q[1]).slice(0, 1) : v ? [{ p, ip: v[1], acct: R ? +(v[3] || 1813) : undefined, port: R ? +(v[2] || 1812) : 49, key: this.k0(v[4]) || gk }] : []; });
     return L.map(x => ({ ...x, si, src: this.srcOf(n, si) }));
   }
   /* запрос к одному серверу. dead: пакет не дошёл, не вернулся, сервер не знает этого клиента или ключ не тот */

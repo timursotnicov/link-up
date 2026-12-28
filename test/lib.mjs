@@ -16,12 +16,13 @@ export const shot = (p, n) => p.screenshot({ path: `${OUT}/${n}.png` });
 export async function tapType(p, t, enter = 1) { for (const c of t) { if (/[A-Z]/.test(c)) { await p.tap('[data-k=shift]'); await p.tap(`[data-k="${c.toLowerCase()}"]`); } else await p.tap(`[data-k="${c === ' ' ? 'space' : c}"]`); } if (enter) await p.tap('[data-k=enter]'); }
 export const paste = (p, t) => p.evaluate(t => { const d = new DataTransfer(); d.setData('text', t); document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true })); }, t);
 export const con = p => p.evaluate(() => document.querySelector('#tb-con')?.click());
-export async function dev(p, d) { await con(p); const q = `.devs [data-act="dev:${d}"]`; if (await p.isVisible(q)) await p.click(q); else await p.evaluate(q => document.querySelector(q).click(), q); } /* на очень низком экране ряд устройств прячется под клавиатурой */
+const press = (p, q) => process.env.WEBKIT ? p.tap(q) : p.click(q);
+export async function dev(p, d) { await con(p); const q = `.devs [data-act="dev:${d}"]`; if (await p.isVisible(q)) { await p.locator(q).evaluate(e => e.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'instant' })); await press(p, q); } else await p.evaluate(q => document.querySelector(q).click(), q); } /* на очень низком экране ряд устройств прячется под клавиатурой */
 export async function adapter(p, d, x) {
-  await dev(p, d); await p.click('.chips [data-act=adapter]'); if (await p.isChecked('#a-dhcp') !== !!x.dhcp && 'dhcp' in x) await p.click('#a-dhcp'); else if (await p.isChecked('#a-dhcp') && x.ip) await p.click('#a-dhcp');
+  await dev(p, d); await press(p, '.chips [data-act=adapter]'); if (await p.isChecked('#a-dhcp') !== !!x.dhcp && 'dhcp' in x) await press(p, '#a-dhcp'); else if (await p.isChecked('#a-dhcp') && x.ip) await press(p, '#a-dhcp');
   if (!await p.isChecked('#a-dhcp')) for (const k of ['ip', 'len', 'gw', 'dns']) if (x[k]) await p.fill('#a-' + (k === 'len' ? 'mask' : k), k === 'len' ? await p.evaluate(l => NetSim.l2m(l), x[k]) : x[k]);
-  const m6 = ['ip6', 'gw6', 'dns6'].some(k => x[k]); if (x.v6 || m6) { const m = m6 ? 'manual' : x.v6; await p.click(`#a-v6 [data-v=${m}]`); if (m === 'manual') for (const k of ['ip6', 'gw6', 'dns6']) if (k in x) await p.fill('#a-' + k, x[k]); }
-  await p.click('#sheet [data-act=apply]'); if (await p.isVisible('#sheet')) bad('адаптер не применился', d, await p.textContent('#a-er'));
+  const m6 = ['ip6', 'gw6', 'dns6'].some(k => x[k]); if (x.v6 || m6) { const m = m6 ? 'manual' : x.v6; await press(p, `#a-v6 [data-v=${m}]`); if (m === 'manual') for (const k of ['ip6', 'gw6', 'dns6']) if (k in x) await p.fill('#a-' + k, x[k]); }
+  await press(p, '#sheet [data-act=apply]'); if (await p.isVisible('#sheet')) bad('адаптер не применился', d, await p.textContent('#a-er'));
 }
 /* строка с вопросами консоли: на [yes/no] отвечаем no, остальное подтверждаем пустой строкой */
 export async function answer(p, l) { await paste(p, l + '\n'); for (let q; q = await p.evaluate(() => GAME.T.cli[GAME.T.dev].ask?.q);) await paste(p, (/yes\/no/.test(q) ? 'no' : /^Reset .*OSPF/.test(q) ? 'yes' : '') + '\n'); }
@@ -51,4 +52,26 @@ export async function repair(p, how = 'paste', id = '', wr = 1) {
   }
   for (const l of new Set(lines)) if (!/^\S+: (%(LIN[EK]|OSPF|BGP|PM|SSH)|.*(Warning|portfast|Duplicate entry))/s.test(l)) bad(id, 'ответ консоли', l.replace(/\n/g, ' '));
 }
-export async function check(p) { await p.click('.top [data-act=check]'); await p.waitForSelector('#sheet .sh', { timeout: 15000 }); return p.textContent('#sheet h2'); }
+export async function check(p) { await press(p, '.top [data-act=check]'); await p.waitForSelector('#sheet .sh', { timeout: 15000 }); return p.textContent('#sheet h2'); }
+
+export async function review(p, root = '#sheet', min = 4) {
+  const box = p.locator(root + ' .reviewSteps').first(), pages = box.locator(':scope > section');
+  await box.locator(':scope > summary').tap();
+  const count = await pages.count(), xp = () => p.evaluate(() => GAME.S.docs.me.xp), before = await xp();
+  if (count < min) bad('короткий разбор', count);
+  for (let i = 0; i < count; i++) {
+    const page = pages.nth(i);
+    if (!await page.isVisible() || await box.locator(':scope > section:visible').count() !== 1) bad('страница разбора', i);
+    const text = await page.innerText();
+    if (/undefined|\[object Object\]/.test(text) || process.env.GLANG === 'en' && /[а-яё]/i.test(text)) bad('текст разбора', text.slice(0, 240));
+    if (await page.evaluate(e => e.scrollWidth > e.clientWidth + 1)) bad('ширина разбора', i);
+    if (i === 1) {
+      if (await page.locator('details').count()) await page.locator('summary').first().tap();
+      await page.locator('[data-turn="-1"]').tap();
+      if (!await pages.first().isVisible()) bad('назад');
+      await pages.first().locator('[data-turn="1"]').tap();
+    }
+    await page.locator('[data-turn="1"]').tap();
+  }
+  if (await box.evaluate(e => e.open) || before !== await xp()) bad('завершение разбора');
+}

@@ -152,6 +152,346 @@ const standby = 'show standby brief';
 const failover = down => set('R1', 'interface Gi0/0\n' + (down ? 'shutdown' : 'no shutdown'), n => n.isec('R1', 'GigabitEthernet0/0').l.includes('shutdown') === down && n.test({ c: ['hsrp', down ? 'R2' : 'R1', 1] }),
   down ? ['В этой лаборатории отключи Gi0/0 на R1.', 'In this lab, shut down Gi0/0 on R1.'] : ['Верни Gi0/0 на R1 в работу.', 'Bring R1 Gi0/0 back up.'],
   down ? ['R2 принял виртуальный адрес. В игре ожидание таймера пропущено.', 'R2 took over the virtual address. The simulator skips the timer delay.'] : ['У R1 выше приоритет и включён preempt, поэтому он вернул роль Active.', 'R1 has higher priority and preemption enabled, so it reclaimed the active role.'], 1);
+/* VLAN на одном кабеле и два маршрута между офисами. */
+const accessDesk = (port, v) => '\ninterface Fa0/' + port + '\n switchport mode access\n switchport access vlan ' + v;
+const floorLink = y => ({ t: 's', x: 50, y, cfg: 'vlan 10\nvlan 99' + accessDesk(1, 10) + '\ninterface Gi0/1\n switchport mode access' });
+lab('riser', ['Стояк между этажами', 'Floor uplink'], {
+  SW1: floorLink(34), SW2: floorLink(66), PC1: station(50, 9, '10.1.1.10'), PC2: station(50, 91, '10.1.1.20')
+}, [['PC1', '', 'SW1', 'Fa0/1'], ['SW1', 'Gi0/1', 'SW2', 'Gi0/1'], ['SW2', 'Fa0/1', 'PC2', '']]);
+for (const router of [true, false]) {
+  const dev = { SW1: { t: router ? 's' : 'm', x: 50, y: 50, cfg: 'vlan 10\nvlan 20' + accessDesk(1, 10) + accessDesk(2, 20) + (router ? '\ninterface Gi0/1\n switchport mode access' : '\nno ip routing') },
+    PC1: station(22, 82, '10.1.10.10', '10.1.10.1'), PC2: station(78, 82, '10.1.20.20', '10.1.20.1') };
+  const links = [['PC1', '', 'SW1', 'Fa0/1'], ['PC2', '', 'SW1', 'Fa0/2']];
+  if (router) { dev.R1 = { t: 'r', x: 50, y: 15, cfg: 'interface Gi0/0\n no shutdown' }; links.push(['SW1', 'Gi0/1', 'R1', 'Gi0/0']); }
+  lab(router ? 'stick' : 'corelan', ['Два отдела', 'Two departments'], dev, links);
+}
+const bothWays = (i, y) => { const r = site(i, y); r.cfg += '\ninterface Gi0/2\n ip address 10.23.0.' + i + ' 255.255.255.252'; return r; };
+lab('dualwan', ['Две линии', 'Dual links'], {
+  R1: bothWays(1, 34), R2: bothWays(2, 66), PC1: station(50, 9, '10.1.0.10', '10.1.0.1'), PC2: station(50, 91, '10.2.0.10', '10.2.0.1')
+}, [['PC1', '', 'R1', 'Gi0/0'], ['R1', 'Gi0/1', 'R2', 'Gi0/1'], ['R1', 'Gi0/2', 'R2', 'Gi0/2'], ['PC2', '', 'R2', 'Gi0/0']]);
+const trunkDesk = d => set(d, 'interface Gi0/1\nswitchport trunk native vlan 99\nswitchport trunk allowed vlan 10,99\nswitchport mode trunk',
+  n => { const i = 'GigabitEthernet0/1'; return n.adm(d, i) === 'trunk' && n.tag0(d, i, 99) === null && n.tag0(d, i, 10) === 10 && n.allowed(d, i)?.size === 2; },
+  ['На ' + d + ' задай для Gi0/1 native VLAN 99, разреши только 10 и 99 и включи транк.', 'Set native VLAN 99 on ' + d + ' Gi0/1, allow only 10 and 99, and enable trunking.'],
+  ['Пользовательские кадры VLAN 10 получают тег. VLAN 99 идёт без тега.', 'VLAN 10 user traffic is tagged. VLAN 99 traffic is untagged.'], d === 'SW2');
+const interReady = ['ПК подключены к Fa0/1 и Fa0/2 в VLAN 10 и 20. Адреса и шлюзы ПК настроены.', 'The PCs use Fa0/1 and Fa0/2 in VLANs 10 and 20. Their addresses and gateways are set.'];
+const vlanView = () => see('SW1', 'show vlan brief', '10 +.*Fa0/1[\\s\\S]*20 +.*Fa0/2', ['Найди оба порта в списке VLAN.', 'Find both ports in the VLAN list.'], ['ПК в разных VLAN. Для обмена между ними нужна маршрутизация.', 'The PCs are in separate VLANs, so traffic between them needs routing.']);
+const gatewayView = i => see('PC' + i, 'ipconfig', '10\\.1\\.' + i + '0\\.1\\b', ['Узнай адрес шлюза PC' + i + '.', 'Find the gateway address on PC' + i + '.'], ['Этот адрес нужно назначить интерфейсу в той же VLAN.', 'Assign this address to an interface in the same VLAN.']);
+const gatewayStep = (v, sub) => {
+  const ip = '10.1.' + v + '.1', name = sub ? 'GigabitEthernet0/0.' + v : 'Vlan' + v, dev = sub ? 'R1' : 'SW1';
+  return set(dev, 'interface ' + name + (sub ? '\nencapsulation dot1Q ' + v : '') + '\nip address ' + ip + ' 255.255.255.0\nno shutdown',
+    n => n.l3[dev].some(f => f.up && f.ip === ip && f.len === 24 && f.vlan === v && (sub ? f.kind === 'sub' && f.par === 'GigabitEthernet0/0' && !f.natv : f.kind === 'svi')),
+    ['Настрой ' + name + ' для VLAN ' + v + ' с адресом ' + ip + '/24.', 'Configure ' + name + ' for VLAN ' + v + ' with address ' + ip + '/24.'],
+    sub ? ['Номер VLAN задаёт encapsulation dot1Q. Цифры после точки в имени выбраны для удобства.', 'Encapsulation dot1Q selects the VLAN. The interface suffix is just a convenient label.'] : ['Для работы SVI нужен активный VLAN и хотя бы один порт, передающий его трафик.', 'An SVI needs an active VLAN and a port forwarding traffic for it.'], v === 20);
+};
+const wanReady = ['LAN офисов 10.1.0.0/24 и 10.2.0.0/24. Gi0/1 соединены через 10.12.0.0/30, Gi0/2 через 10.23.0.0/30. R1 везде .1, R2 везде .2. ПК настроены.', 'Office LANs are 10.1.0.0/24 and 10.2.0.0/24. Gi0/1 uses 10.12.0.0/30 and Gi0/2 uses 10.23.0.0/30. R1 uses .1 and R2 uses .2. The PCs are configured.'];
+const routeDesk = (i, backup = false, half = false) => {
+  const j = 3 - i, d = 'R' + i, prefix = '10.' + j + '.0.0', hop = '10.' + (backup ? 23 : 12) + '.0.' + j, len = half ? 25 : 24, ad = backup ? 150 : 1;
+  return set(d, 'ip route ' + prefix + (half ? ' 255.255.255.128 ' : ' 255.255.255.0 ') + hop + (backup ? ' 150' : ''),
+    n => n.d[d].g.filter(l => l.startsWith('ip route ' + prefix + ' ')).map(l => n.srt(l)).some(r => r?.nh === hop && r.len === len && r.ad === ad && (!r.ifn || r.ifn === 'GigabitEthernet0/' + (backup ? 2 : 1))) && (backup && !half ? n.look(d, prefix)?.ad === 1 : n.test({ c: ['nh', d, prefix + '/' + len, hop] })),
+    ['На ' + d + ' добавь маршрут ' + prefix + '/' + len + ' через ' + hop + ' с AD ' + ad + '.', 'On ' + d + ', route ' + prefix + '/' + len + ' via ' + hop + ' with AD ' + ad + '.'],
+    half ? ['Этот префикс покрывает только адреса от .0 до .127.', 'This prefix covers addresses .0 through .127 only.'] : backup ? ['Пока доступен путь с AD 1, маршрут с AD 150 остаётся в конфигурации.', 'While the AD 1 route is available, the AD 150 route stays in the configuration.'] : ['У обычной статики AD по умолчанию равна 1.', 'A static route defaults to administrative distance 1.'], i === 2);
+};
+const checkWAN = () => see('R1', 'show ip interface brief', '10\\.12\\.0\\.1 +.*up +up[\\s\\S]*10\\.23\\.0\\.1 +.*up +up', ['Проверь обе линии.', 'Check both links.'], ['Обе линии up/up. До сети офиса за R2 ещё нужен маршрут.', 'Both links are up/up. R1 still needs a route to the LAN behind R2.']);
+const inspectWAN = (host, len, ad) => see('R1', 'show ip route 10.2.0.' + host, '10\\.2\\.0\\.0/' + len + '[\\s\\S]*distance ' + ad + ',', ['Найди путь к 10.2.0.' + host + '.', 'Look up 10.2.0.' + host + '.'], ['Сработал /' + len + ' с AD ' + ad + '. Сверь адрес следующего узла внизу.', 'The matching route is /' + len + ' with AD ' + ad + '. Check the next hop below.']);
+const toggleWAN = down => set('R1', 'interface Gi0/1\n' + (down ? 'shutdown' : 'no shutdown'),
+  n => n.shut('R1', 'GigabitEthernet0/1') === down && [1, 2].every(i => { const r = n.look('R' + i, '10.' + (3 - i) + '.0.10'); return r?.ad === (down ? 150 : 1) && r.nh === '10.' + (down ? 23 : 12) + '.0.' + (3 - i); }),
+  down ? ['В лаборатории отключи Gi0/1 на R1.', 'In the lab, shut down R1 Gi0/1.'] : ['Верни Gi0/1 на R1 в работу.', 'Bring R1 Gi0/1 back up.'],
+  down ? ['Следующий узел основной линии стал недоступен. Проверь переключение.', 'The primary next hop became unreachable. Check the failover.'] : ['Маршрут с меньшей AD снова доступен.', 'The route with lower AD is available again.'], 1);
+const routingPractice = [
+  practice('trunk99', 'riser', ['Транк и native VLAN', 'Trunks and the native VLAN'], ['Перенеси VLAN 10 между этажами', 'Extend VLAN 10 between floors'],
+    ['Два ПК в одной подсети оказались на разных этажах. На линии между коммутаторами нужно передать VLAN 10 с тегом, а для кадров без тега выделить VLAN 99.', 'Two PCs in one subnet are on different floors. Carry VLAN 10 tagged between the switches and reserve VLAN 99 for untagged frames.'],
+    ['На обоих этажах созданы VLAN 10 и 99. ПК в VLAN 10, линия между Gi0/1 работает как access.', 'Both floors have VLANs 10 and 99. The PCs use VLAN 10 and the Gi0/1 link uses access mode.'], [
+      see('SW1', 'show vlan brief', '10 +.*Fa0/1', ['Проверь порт PC1.', 'Check the PC1 port.'], ['Fa0/1 в VLAN 10, а Gi0/1 пока в VLAN 1.', 'Fa0/1 belongs to VLAN 10 but Gi0/1 is still in VLAN 1.']),
+      see('SW2', 'show vlan brief', '10 +.*Fa0/1', ['Проверь порт PC2.', 'Check the PC2 port.'], ['Локальные порты верны. Посмотри на линию между этажами.', 'The desk ports are correct. Inspect the uplink.']),
+      see('SW1', 'show interfaces Gi0/1 switchport', 'Operational Mode: static access', ['Найди Operational Mode.', 'Find the operational mode.'], ['В режиме access порт не переносит тегированный трафик обоих VLAN.', 'This access port cannot carry a trunk for the two VLANs.']),
+      trunkDesk('SW1'),
+      see('SW1', 'show interfaces trunk', 'trunking +99', ['Проверь native VLAN.', 'Verify the native VLAN.'], ['SW1 уже показывает trunking. Это состояние только местного порта.', 'SW1 reports trunking. This describes the local port only.']),
+      see('SW2', 'show interfaces Gi0/1 switchport', 'Operational Mode: static access', ['Проверь второй конец.', 'Check the far end.'], ['Он остался в access. Настрой оба конца одинаково.', 'It is still an access port. Match both ends.']),
+      trunkDesk('SW2'),
+      see('SW2', 'show interfaces trunk', 'trunking +99[\\s\\S]*Gi0/1 +10,99', ['Сверь native и allowed.', 'Check the native and allowed VLANs.'], ['99 это native VLAN. В разрешённом списке есть и 10, и 99.', '99 is native. The allowed list includes both 10 and 99.']),
+      verifyPC('10.1.1.20')
+    ], ['Проверь режим, native VLAN и список разрешённых VLAN с обеих сторон.', 'Check mode, native VLAN and allowed VLANs on both ends.']),
+  practice('dot1q', 'stick', ['Шлюзы на подынтерфейсах', 'Router on a stick'], ['Две VLAN на одном порту роутера', 'Two VLANs on one router port'],
+    ['Два отдела подключены к обычному коммутатору. У роутера один кабель к нему. Раздели трафик по меткам 802.1Q и дай каждому отделу свой шлюз.', 'Two departments share a Layer 2 switch and one cable to a router. Use 802.1Q tags to give each department a gateway.'],
+    interReady.map((s, i) => s + [' Gi0/0 на R1 включён.', ' R1 Gi0/0 is enabled.'][i]), [
+      vlanView(), gatewayView(1),
+      set('SW1', 'interface Gi0/1\nswitchport trunk allowed vlan 10,20\nswitchport mode trunk',
+        n => { const i = 'GigabitEthernet0/1'; return n.allowed('SW1', i)?.size === 2 && [10, 20].every(v => n.tag0('SW1', i, v) === v); },
+        ['На Gi0/1 включи транк только для VLAN 10 и 20.', 'Trunk only VLANs 10 and 20 on Gi0/1.'], ['Теперь SW1 добавляет тег к кадрам обоих отделов.', 'SW1 now tags frames from both departments.']),
+      see('R1', 'show ip interface brief', 'GigabitEthernet0/0 +unassigned', ['Посмотри на физический интерфейс.', 'Inspect the physical interface.'], ['Порт поднят. Адреса будут на подынтерфейсах.', 'The port is up. The subinterfaces will hold the addresses.']),
+      gatewayStep(10, true), verifyPC('10.1.10.1'), gatewayView(2), gatewayStep(20, true),
+      see('R1', 'show ip route connected', 'C +10\\.1\\.20\\.0/24', ['Найди подключённые сети.', 'Find the connected routes.'], ['У каждой сети свой выходной подынтерфейс.', 'Each LAN uses its own outgoing subinterface.']),
+      verifyPC('10.1.20.20')
+    ], ['Сверяй три значения для каждого отдела. Это VLAN, тег 802.1Q и адрес шлюза.', 'Match each departmental VLAN to its 802.1Q tag and gateway address.']),
+  practice('svi', 'corelan', ['Шлюзы на коммутаторе', 'Gateways on a switch'], ['Маршрутизация между SVI', 'Routing between SVIs'],
+    ['В новом офисе стоит многослойный коммутатор. Он может маршрутизировать между VLAN через виртуальные интерфейсы SVI.', 'A multilayer switch in the new office can route between VLANs using switch virtual interfaces.'],
+    interReady.map((s, i) => s + [' Маршрутизация выключена.', ' Routing is disabled.'][i]), [
+      vlanView(), gatewayView(1), gatewayStep(10, false), gatewayView(2), gatewayStep(20, false),
+      see('SW1', 'show ip interface brief', 'Vlan20 +10\\.1\\.20\\.1 +.*up +up', ['Проверь состояние SVI.', 'Check the SVI states.'], ['Даже если оба SVI подняты, нужно включить пересылку между ними.', 'Even with both SVIs up, forwarding between them must be enabled.']),
+      set('SW1', 'ip routing', n => n.routes('SW1') && n.talk('PC1', '10.1.20.20').ok, ['Включи маршрутизацию IPv4.', 'Enable IPv4 routing.'], ['Теперь коммутатор служит шлюзом для обеих сетей.', 'The switch now routes for both networks.']),
+      see('SW1', 'show ip route connected', 'C +10\\.1\\.10\\.0/24', ['Найди путь к первой сети.', 'Find the route to the first LAN.'], ['У подключённой сети в конце строки указан Vlan10.', 'The connected route ends in Vlan10.']),
+      verifyPC('10.1.20.20'), verifyPC('10.1.10.10', 'PC2')
+    ], ['Проверь порты VLAN, состояние SVI, шлюз ПК и команду ip routing.', 'Check VLAN membership, SVI state, the PC gateway and ip routing.']),
+  practice('prefix', 'dualwan', ['Как выбирается маршрут', 'Choosing a route'], ['Самый длинный префикс и AD', 'Longest prefix and administrative distance'],
+    ['Отправь трафик к первой половине удалённой сети по второй линии. У этого пути AD 150. Посмотри, почему он выигрывает у менее точного маршрута с AD 1.', 'Send traffic to the first half of the remote LAN over the second link. Find out why that path with AD 150 wins over a less specific route with AD 1.'], wanReady, [
+      checkWAN(), routeDesk(1), inspectWAN(10, 24, 1), routeDesk(2), verifyPC('10.2.0.10'),
+      routeDesk(1, true, true), inspectWAN(10, 25, 150), inspectWAN(200, 24, 1),
+      see('R1', 'show ip route static', '10\\.2\\.0\\.0/25', ['Найди оба префикса в таблице.', 'Find both prefixes in the table.'], ['Оба пути установлены. Для .200 подходит только /24.', 'Both paths are installed. Only the /24 matches .200.']),
+      verifyPC('10.2.0.10')
+    ], ['AD сравнивают для одного и того же префикса. При пересылке выигрывает самое длинное совпадение.', 'AD compares candidates for the same prefix. Forwarding uses the longest matching prefix.']),
+  practice('floating', 'dualwan', ['Плавающий маршрут', 'Floating static route'], ['Резерв для обоих направлений', 'Backup paths in both directions'],
+    ['Между офисами две независимые линии. Настрой запасной маршрут к каждой LAN и проверь, что связь сохраняется при отключении основного порта.', 'Two independent links connect the offices. Add backup routes for both LANs and test connectivity with the primary port down.'], wanReady, [
+      checkWAN(), routeDesk(1), routeDesk(2), routeDesk(1, true), routeDesk(2, true), inspectWAN(10, 24, 1),
+      toggleWAN(true), inspectWAN(10, 24, 150), verifyPC('10.2.0.10'), toggleWAN(false), inspectWAN(10, 24, 1), verifyPC('10.1.0.10', 'PC2')
+    ], ['Плавающая статика с большей AD ждёт исчезновения основного маршрута. Удалённый сбой при живом стыке может потребовать отслеживания доступности.', 'The higher-AD route waits for the primary route to disappear. A remote failure with the local link still up may require reachability tracking.'])
+];
+for (const lesson of routingPractice.slice(0, 3)) lesson.g = ['Коммутация', 'Switching'];
+
+/* Офисная сеть для проверки доступа. Только учебные пароли. */
+lab('accesslab', ['Офис поддержки', 'Support office'], {
+  R1: { t: 'r', x: 50, y: 31, cfg: 'interface Gi0/0\n ip address 10.0.10.1 255.255.255.0\ninterface Gi0/1\n ip address 10.0.99.1 255.255.255.0\nip dhcp excluded-address 10.0.10.1 10.0.10.9\nip dhcp pool USERS\n network 10.0.10.0 255.255.255.0\n default-router 10.0.10.1' },
+  SW1: { t: 's', x: 50, y: 58, cfg: 'hostname SW1\nip domain-name office.test\ncrypto key generate rsa modulus 2048\nip ssh version 2\nvlan 10\ninterface Vlan10\n ip address 10.0.10.2 255.255.255.0\nip default-gateway 10.0.10.1\ninterface Gi0/1\n switchport mode access\n switchport access vlan 10\ninterface range Fa0/1-2\n switchport mode access\n switchport access vlan 10\nline vty 0 15\n transport input none' },
+  PC1: { t: 'p', x: 23, y: 88, pc: { dhcp: 1, dot1x: 1, user: 'lee', pass: 'Desk-4621' } },
+  PC2: { t: 'p', x: 77, y: 88, pc: { dhcp: 1 } },
+  RAD: { t: 'v', x: 50, y: 8, pc: { ip: '10.0.99.9', len: 24, gw: '10.0.99.1', rad: { cl: { '10.0.10.2': 'Lab-Key-73' }, users: { lee: 'Desk-4621' } } } }
+}, [['R1', 'Gi0/0', 'SW1', 'Gi0/1'], ['PC1', '', 'SW1', 'Fa0/1'], ['PC2', '', 'SW1', 'Fa0/2'], ['RAD', '', 'R1', 'Gi0/1']]);
+const secLook = (cmd, out, ru, en, a, b) => see('SW1', cmd, out, [ru, en], [a, b]);
+const secSet = (cmd, test, ru, en, a, b, hide = 0) => set('SW1', cmd, test, [ru, en], [a, b], hide);
+const secVty = (cmd, login, a, b) => secSet('line vty 0 15\n' + cmd + '\ntransport input ssh',
+  n => n.vtyS('SW1').every(s => s.l.includes(cmd) && s.l.includes('transport input ssh')) &&
+    n.test({ c: ['login', 'PC1', 'SW1', ...login, 'ssh'] }) && n.test({ c: ['nologin', 'PC1', 'SW1', ...login, 'telnet'] }),
+  a, b, 'Симулятор проверил вход по SSH и отказ по Telnet.', 'The simulator verified SSH login and Telnet rejection.');
+const secReady = ['VLAN 10, DHCP и адрес SW1 10.0.10.2 готовы. Ключи RSA созданы, SSHv2 включён. VTY закрыты.', 'VLAN 10, DHCP and SW1 address 10.0.10.2 are ready. RSA keys and SSHv2 are in place. VTY access is closed.'];
+const secRadReady = ['R1 выдаёт адреса в VLAN 10. Сервер RADIUS 10.0.99.9 знает SW1 с адресом 10.0.10.2 и пользователя lee.', 'R1 serves DHCP in VLAN 10. RADIUS server 10.0.99.9 knows SW1 at 10.0.10.2 and user lee.'];
+const secRadSteps = hide => [
+  secLook('ping 10.0.99.9', '!!!!', 'Проверь путь до RADIUS.', 'Test reachability to RADIUS.', 'Ответ на ICMP ещё не проверяет сам сервис.', 'ICMP replies alone do not verify the service.'),
+  secSet('aaa new-model\nradius server AUTH\naddress ipv4 10.0.99.9 auth-port 1812 acct-port 1813\nkey Lab-Key-73',
+    n => n.d.SW1.g.includes('aaa new-model') && n.test({ c: ['aaa', 'SW1', 'lee', 'Desk-4621', 'accept'] }) && n.sec('SW1', 'radius server AUTH')?.l.includes('address ipv4 10.0.99.9 auth-port 1812 acct-port 1813'),
+    'Включи AAA. Добавь AUTH с портами 1812 и 1813. Учебный ключ Lab-Key-73.', 'Enable AAA. Add AUTH on ports 1812 and 1813 with lab key Lab-Key-73.',
+    'Ключ связывает коммутатор с сервером. У пользователя свой пароль.', 'The key is shared by the switch and server. The user has a separate password.', hide),
+  secLook('show aaa servers', 'host 10\\.0\\.99\\.9, auth-port 1812', 'Сверь адрес и порт аутентификации.', 'Check the authentication address and port.', '1812 используется для проверки входа, 1813 для учёта.', 'Port 1812 is for authentication and 1813 for accounting.'),
+  secLook('test aaa group radius lee Desk-4621 legacy', 'successfully authenticated', 'Проверь учебную запись lee с паролем Desk-4621.', 'Test training account lee with password Desk-4621.', 'Получен положительный ответ. Реальные пароли не вводи в команды, которые остаются в истории.', 'The server accepted the request. Never put real passwords in commands stored in history.')
+];
+const secAuthPort = i => secSet('interface Fa0/' + i + '\ndot1x pae authenticator\nauthentication port-control auto',
+  n => linesOn('SW1', 'interface FastEthernet0/' + i, 'dot1x pae authenticator', 'authentication port-control auto')(n) && n.test({ c: i === 1 ? ['dot1x', 'PC1', 10] : ['nodot1x', 'PC2'] }),
+  'На Fa0/' + i + ' включи роль authenticator и проверку доступа в режиме auto.', 'Set Fa0/' + i + ' to the authenticator role with automatic port control.',
+  i === 1 ? 'PC1 предъявил учётные данные. Проверь сеанс.' : 'У PC2 нет клиента 802.1X. В этой лаборатории запасной метод не предусмотрен.',
+  i === 1 ? 'PC1 supplied credentials. Inspect the session.' : 'PC2 has no 802.1X supplicant. This lab has no fallback method.', i === 2);
+const securityPractice = [
+  practice('snoopDai', 'accesslab', ['DHCP snooping и DAI', 'DHCP snooping and DAI'], ['Проверь источник DHCP и привязки ARP', 'Verify the DHCP source and ARP bindings'],
+    ['На пользовательских портах должны проходить запросы DHCP, а ответы сервера ожидаются только от R1. По выданным адресам коммутатор сможет проверять ARP.', 'Desk ports should carry DHCP requests. Only R1 should send server replies. The switch can check ARP against the leases it learns.'],
+    ['Два ПК в VLAN 10 получают адреса от R1 через Gi0/1. В этой сети сервер не принимает Option 82.', 'Two PCs in VLAN 10 get leases from R1 via Gi0/1. This server does not accept Option 82 in this topology.'], [
+      secLook('show vlan brief', '10 +.*Fa0/1', 'Проверь VLAN рабочих мест.', 'Check the desk VLAN.', 'Fa0/1 и Fa0/2 должны остаться недоверенными.', 'Fa0/1 and Fa0/2 must remain untrusted.'),
+      secSet('interface Gi0/1\nip dhcp snooping trust', linesOn('SW1', 'interface GigabitEthernet0/1', 'ip dhcp snooping trust'), 'Разреши ответы DHCP со стороны R1.', 'Trust DHCP replies from R1.', 'Доверие действует на входе в порт.', 'Trust applies to traffic entering the port.'),
+      secSet('no ip dhcp snooping information option\nip dhcp snooping vlan 10\nip dhcp snooping',
+        n => n.d.SW1.g.includes('no ip dhcp snooping information option') && n.d.SW1.g.includes('ip dhcp snooping') && n.d.SW1.g.includes('ip dhcp snooping vlan 10') && ['PC1', 'PC2'].every(d => n.test({ c: ['dhcp', d] })),
+        'Отключи вставку Option 82 и включи DHCP snooping для VLAN 10 и глобально.', 'Disable Option 82 insertion and enable DHCP snooping for VLAN 10 and globally.', 'Оба уровня нужны. Настройка только VLAN не запускает проверку.', 'Both levels are needed. Selecting the VLAN alone does not start inspection.'),
+      secLook('show ip dhcp snooping', 'GigabitEthernet0/1 +yes', 'Проверь доверенный порт.', 'Verify the trusted port.', 'В колонке Trusted у Gi0/1 стоит yes.', 'Gi0/1 has yes in the Trusted column.'),
+      secLook('show ip dhcp snooping binding', 'Total number of bindings: 2', 'Найди записи обоих ПК.', 'Find both PC bindings.', 'В каждой строке есть MAC, IP, VLAN и порт. В реальной сети может потребоваться обновление аренды.', 'Each row has a MAC, IP, VLAN and port. Real clients may need to renew first.'),
+      secSet('interface Gi0/1\nip arp inspection trust', linesOn('SW1', 'interface GigabitEthernet0/1', 'ip arp inspection trust'), 'Отдельно задай доверие DAI на порту к R1.', 'Separately trust the R1 port for DAI.', 'У шлюза статический адрес без записи DHCP.', 'The gateway has a static address and no DHCP binding.', 1),
+      secSet('ip arp inspection vlan 10', n => n.test({ c: ['dai', 'SW1', 10] }) && n.talk('PC1', '10.0.10.1').ok, 'Включи DAI для VLAN 10.', 'Enable DAI for VLAN 10.', 'На недоверенных портах коммутатор проверяет ARP по привязкам.', 'The switch validates ARP against bindings on untrusted ports.'),
+      secLook('show ip arp inspection interfaces', 'Fa0/1 +Untrusted[\\s\\S]*Fa0/2 +Untrusted[\\s\\S]*Gi0/1 +Trusted', 'Проверь все три порта.', 'Check all three ports.', 'Доверие на рабочем месте отключило бы проверку входящих ARP.', 'Trusting a desk port would bypass inbound ARP inspection.'),
+      secLook('show ip arp inspection vlan 10', '10 +Enabled +Active', 'Проверь состояние VLAN 10.', 'Check VLAN 10 status.', 'Active означает, что проверка работает.', 'Active means inspection is running.'),
+      verifyPC('10.0.10.1')
+    ], ['Перед включением DAI проверь таблицу привязок и учти узлы со статическими адресами.', 'Before enabling DAI, verify bindings and account for statically addressed devices.']),
+  practice('sshLocal', 'accesslab', ['SSH и локальные пароли', 'SSH and local credentials'], ['Разреши удалённый вход оператору', 'Allow remote operator access'],
+    ['Ключи уже есть, но линии VTY не принимают подключения. Через консоль настрой локальную запись без административных привилегий. Все пароли в этом уроке учебные.', 'The keys exist but VTY lines accept no connections. Use the console to configure a non-administrative account. All passwords here are for practice only.'], secReady, [
+      verifyPC('10.0.10.2'),
+      secLook('show ip ssh', 'SSH Enabled - version 2.0', 'Уточни версию SSH.', 'Check the SSH version.', 'Служба работает. Теперь проверь линии.', 'The service is running. Inspect the lines next.'),
+      secLook('show running-config | section line vty', 'transport input none', 'Проверь допустимый транспорт.', 'Check which transport is allowed.', 'None закрывает удалённый вход.', 'None blocks remote access.'),
+      secSet('security passwords min-length 10', n => n.d.SW1.g.includes('security passwords min-length 10'), 'Задай учебный минимум в 10 символов.', 'Set a minimum of ten characters for this lab.', 'Правило применяется при создании новых паролей.', 'The rule applies when new passwords are set.'),
+      secSet('enable algorithm-type scrypt secret Lab-Admin-57', n => !!n.gl('SW1', /^enable secret 9 /) && n.authBy('SW1', [['enable']], '', 'Lab-Admin-57').r === 'accept', 'Установи отдельный enable secret Lab-Admin-57 через scrypt.', 'Use scrypt for a separate enable secret Lab-Admin-57.', 'Этот секрет защищает переход к привилегированным командам.', 'This secret protects access to privileged commands.'),
+      secSet('username tech algorithm-type scrypt secret Desk-77889', n => n.authBy('SW1', [['local']], 'tech', 'Desk-77889').r === 'accept' && n.userOf('SW1', 'tech')?.priv === 1 && n.userOf('SW1', 'tech').pw.startsWith('9 ') && n.test({ c: ['pwok', 'SW1'] }), 'Создай tech с secret Desk-77889 и алгоритмом scrypt.', 'Create tech with secret Desk-77889 using scrypt.', 'По умолчанию пользователь получает уровень 1.', 'The default user privilege level is 1.'),
+      secLook('show running-config | include username', 'username tech secret 9', 'Проверь тип секрета.', 'Check the secret type.', 'Тип 9 обозначает scrypt. Исходного пароля в строке нет.', 'Type 9 means scrypt. The original password is absent.'),
+      secVty('login local', ['tech', 'Desk-77889'], 'На VTY 0 по 15 включи локальную проверку и только SSH.', 'Use local login and allow only SSH on VTY lines 0 through 15.'),
+      secSet('line vty 0 15\nexec-timeout 5 0', n => n.vtyS('SW1').length > 0 && n.vtyS('SW1').every(s => s.l.includes('exec-timeout 5 0') && s.l.includes('login local') && s.l.includes('transport input ssh')), 'Установи тайм-аут бездействия в пять минут на всех VTY.', 'Set a five-minute idle timeout on all VTY lines.', 'Первое число задаёт минуты, второе секунды.', 'The first value is minutes and the second is seconds.', 1),
+      secLook('show running-config | section line vty', 'exec-timeout 5 0', 'Проверь обе группы линий.', 'Review both line ranges.', 'Проверь login local и transport input ssh в каждой секции.', 'Look for login local and transport input ssh in each section.')
+    ], ['Для входа нужны доступный адрес, служба SSH, разрешённый транспорт и действующая учётная запись.', 'Access requires a reachable address, an SSH service, an allowed transport and valid credentials.']),
+  practice('aaaRadius', 'accesslab', ['AAA и RADIUS', 'AAA and RADIUS'], ['Проверь учётную запись до открытия VTY', 'Test the account before enabling VTY access'],
+    ['У операторов общая база учётных записей. Подключи к ней коммутатор через консоль. Резервная локальная запись пригодится при недоступности сервера.', 'Operators share a central identity store. Connect the switch from the console. A local fallback account can help if the server is unreachable.'], secRadReady.map((s, i) => s + [' SSHv2 готов, VTY закрыты.', ' SSHv2 is ready and VTY access is closed.'][i]), [
+      secSet('username backup algorithm-type scrypt secret Bench-2026', n => n.authBy('SW1', [['local']], 'backup', 'Bench-2026').r === 'accept' && n.userOf('SW1', 'backup')?.pw.startsWith('9 '), 'Создай локальный резервный вход backup с учебным секретом Bench-2026.', 'Create local account backup with lab secret Bench-2026.', 'Проверять удалённый доступ безопаснее, сохраняя консольный сеанс.', 'Keep the console session open while testing remote access.'),
+      ...secRadSteps(0),
+      secLook('test aaa group radius lee Wrong legacy', 'rejected by server', 'Сравни с ответом на заведомо неверный учебный пароль Wrong.', 'Compare the response with the incorrect lab password Wrong.', 'Reject означает, что сервер доступен и отклонил запрос.', 'Reject means a reachable server denied the request.'),
+      secSet('aaa authentication login STAFF group radius local', n => n.d.SW1.g.includes('aaa authentication login STAFF group radius local'), 'Создай список STAFF для входа через RADIUS с резервом local.', 'Create login method list STAFF using RADIUS with local fallback.', 'Именованный список нужно назначить линиям.', 'Assign the named list to the lines that should use it.'),
+      secVty('login authentication STAFF', ['lee', 'Desk-4621'], 'На VTY 0 по 15 назначь STAFF и допусти только SSH.', 'Apply STAFF and permit only SSH on VTY lines 0 through 15.'),
+      secLook('show running-config | section line vty', 'login authentication STAFF', 'Сверь имя списка.', 'Verify the list name.', 'Обе группы линий должны ссылаться на STAFF.', 'Both line ranges should reference STAFF.')
+    ], ['При явном отказе RADIUS метод local не вызывается. Он нужен при ошибке связи с сервером.', 'An explicit RADIUS rejection stops login. Local fallback handles server communication failures.']),
+  practice('wiredAuth', 'accesslab', ['Проводной 802.1X', 'Wired 802.1X'], ['Допусти ПК по учётной записи', 'Authenticate a PC before granting access'],
+    ['На двух рабочих местах включи проверку 802.1X. Один компьютер умеет предъявить данные пользователя, у второго нет клиента 802.1X. Сравни сеансы.', 'Enable 802.1X on two desk ports. One PC can present credentials, while the other lacks a supplicant. Compare their sessions.'], secRadReady.map((s, i) => s + [' PC1 настроен для lee, PC2 без 802.1X.', ' PC1 is configured for lee. PC2 has no supplicant.'][i]), [
+      ...secRadSteps(0),
+      secSet('aaa authentication dot1x default group radius\ndot1x system-auth-control', n => ['aaa authentication dot1x default group radius', 'dot1x system-auth-control'].every(l => n.d.SW1.g.includes(l)), 'Назначь RADIUS для dot1x и включи глобальную проверку.', 'Use RADIUS for dot1x and enable system authentication control.', 'У доступа к порту отдельный список методов.', 'Port access uses its own authentication method list.'),
+      secLook('show dot1x all', 'Sysauthcontrol +Enabled', 'Проверь глобальное состояние.', 'Check the global setting.', 'Дальше нужен режим auto на каждом рабочем порту.', 'Next enable automatic control on each desk port.'),
+      secAuthPort(1),
+      secLook('show authentication sessions interface Fa0/1 details', 'User-Name: +lee[\\s\\S]*Status: +Authorized', 'Проверь пользователя на Fa0/1.', 'Check the user on Fa0/1.', 'Запись lee получила доступ.', 'Account lee was authorized.'),
+      secAuthPort(2),
+      secLook('show authentication sessions', 'Fa0/1 .*dot1x .*DATA .*Auth[\\s\\S]*Fa0/2 .*Unauth', 'Сравни обе строки.', 'Compare both entries.', 'На Fa0/2 нет подтверждённой личности, поэтому доступ закрыт.', 'Fa0/2 has no verified identity and remains unauthorized.'),
+      verifyPC('10.0.10.1')
+    ], ['Клиент 802.1X на ПК общается с коммутатором через EAPOL. Коммутатор обращается к серверу по RADIUS.', 'The PC supplicant uses EAPOL with the switch. The switch talks to the server over RADIUS.'])
+];
+for (const lesson of securityPractice) lesson.g = ['Безопасность', 'Security'];
+
+/* Решения по данным площадки. Варианты и объяснения показаны на языке игрока. */
+const decide = (ru, en, right, wrong, why, whyEn, miss, missEn) => ({
+  do: [ru, en], q: [[right, [why, whyEn]], [wrong, [miss, missEn]]]
+});
+const addressingLab = practice('vlsm', 'sites', ['Подсети и VLSM', 'Subnetting and VLSM'], ['Размести 60, 28 и 12 узлов', 'Fit 60, 28 and 12 hosts'],
+  ['Планируешь новый этаж в блоке 10.8.0.0/24. Узлы уже включают интерфейс шлюза. Выделяй сети подряд от начала блока, каждый раз бери минимальный подходящий размер.', 'Plan a new floor in 10.8.0.0/24. Host counts include the gateway. Allocate consecutively from the start using the smallest adequate subnet each time.'],
+  ['Офисы работают. Новый блок пока только на бумаге.', 'The offices are live. The new block is still on paper.'], [
+    see('R1', 'show ip route', '10\\.12\\.0\\.0/30', ['Проверь существующие подключённые сети.', 'Inspect existing connected networks.'], ['Видны LAN и стык /30. Для реального проекта сверь ещё и адресный план других площадок.', 'You see a LAN and a /30 link. In production, check other sites in IPAM too.']),
+    decide('С какого отдела начнёшь?', 'Which department goes first?', '60', '12', 'Большой блок сложнее разместить между маленькими.', 'The largest block is hardest to fit into leftover gaps.', 'Маленький блок в начале может нарушить выравнивание следующей сети.', 'A small first allocation can leave a gap before the next subnet boundary.'),
+    decide('Минимальная сеть для 60 узлов?', 'Smallest subnet for 60 hosts?', '/26', '/27', 'Шесть бит дают 64 адреса, 62 для узлов.', 'Six bits give 64 addresses, 62 usable.', 'В /27 всего 30 адресов для узлов.', 'A /27 has just 30 usable addresses.'),
+    decide('Broadcast первой сети 10.8.0.0/26?', 'Broadcast for 10.8.0.0/26?', '10.8.0.63', '10.8.0.64', 'Все шесть бит узла равны единице.', 'All six host bits are set.', 'Это начало следующего блока.', 'That starts the next block.'),
+    decide('Теперь 28 узлов. Какой блок взять?', 'Which block fits the next 28 hosts?', '10.8.0.64/27', '10.8.0.64/28', 'Диапазон .64 до .95 даёт 30 адресов узлов.', 'The .64 to .95 range gives 30 usable addresses.', 'В /28 только 14 адресов узлов.', 'A /28 has 14 usable addresses.'),
+    decide('Последний адрес узла второй сети?', 'Last usable address of the second subnet?', '10.8.0.94', '10.8.0.95', 'Перед broadcast остаётся .94.', 'The address just before broadcast is .94.', 'В этом блоке .95 занят под broadcast.', 'Here .95 is reserved for broadcast.'),
+    decide('Где разместить 12 узлов?', 'Where should the 12 hosts go?', '10.8.0.96/28', '10.8.0.80/28', 'Следующая граница после .95 равна .96.', 'The boundary after .95 is .96.', 'Этот диапазон уже занимает второй отдел.', 'The second department already uses this range.'),
+    decide('Маска третьего отдела?', 'Mask for the third department?', '255.255.255.240', '255.255.255.224', 'Шаг 16 даёт 256 минус 16, то есть 240.', 'A block of 16 gives 256 minus 16, or 240.', '224 соответствует шагу 32 и префиксу /27.', '224 gives a block of 32, a /27.'),
+    decide('Первая свободная граница /28?', 'First available /28 boundary?', '10.8.0.112', '10.8.0.111', 'Сеть .96 занимает 16 адресов до .111 включительно.', 'The .96 subnet uses 16 addresses through .111 inclusive.', 'Последний адрес блока занят под broadcast.', 'The last address of the block is the broadcast address.')
+  ], ['Проверь ёмкость, границу сети и отсутствие пересечений. Для обычной LAN оставь место под адрес сети и broadcast.', 'Check capacity, alignment and overlap. Reserve the network and broadcast addresses on a conventional LAN.']);
+addressingLab.g = ['Адресация', 'Addressing'];
+const wireSwitch = edge(50, 35);
+wireSwitch.cfg += '\n speed 100\n duplex half';
+wireSwitch.poe = { max: 30, ports: ['Fa0/1'], on: { 'Fa0/1': 12 } };
+lab('copper', ['Пост охраны', 'Security desk'], { SW1: wireSwitch, SW2: edge(50, 66), CAM: { ...station(50, 9, '10.1.1.10'), t: 'v' }, PC2: station(50, 91, '10.1.1.20') },
+  [['CAM', '', 'SW1', 'Fa0/1'], ['SW1', 'Gi0/1', 'SW2', 'Gi0/1'], ['SW2', 'Fa0/1', 'PC2', '']]);
+const wireLab = practice('wires', 'copper', ['От питания до кадра', 'From power to frames'], ['PoE, duplex, ARP и MAC', 'PoE, duplex, ARP and MAC'],
+  ['Камера подключена к старому порту. Перед сдачей проверь питание, верни автосогласование и подтверди путь до рабочего места.', 'A camera uses an old port. Check power, restore autonegotiation and verify the path to the desk before handover.'],
+  ['Камера CAM на Fa0/1 поддерживает auto. Оба узла в VLAN 10.', 'CAM on Fa0/1 supports auto. Both endpoints use VLAN 10.'], [
+    see('SW1', 'show power inline', 'Fa0/1 +auto +on +12', ['Проверь питание камеры.', 'Check camera power.'], ['Порт отдаёт 12 Вт. Это ещё не проверка трафика.', 'The port supplies 12 W. Data still needs a separate check.']),
+    decide('Бюджет 30 Вт. Хватит на ещё 20 Вт?', 'Budget 30 W. Can we add 20 W?', ['Нет', 'No'], ['Да', 'Yes'], 'Осталось 18 Вт. Проверь и лимит отдельного порта.', '18 W remain. Also check the per-port limit.', 'Сумма 32 Вт выше бюджета.', '32 W exceeds the budget.'),
+    see('SW1', 'show interfaces Fa0/1', 'Half-duplex', ['Найди duplex и счётчики ошибок.', 'Find duplex and error counters.'], ['Half-duplex задан вручную. Сравни показания дважды под нагрузкой, чтобы увидеть прирост CRC.', 'Half-duplex is forced. Compare two readings under load to see whether CRC errors increase.']),
+    set('SW1', 'interface Fa0/1\nspeed auto\nduplex auto', n => !n.isec('SW1', 'FastEthernet0/1').l.some(l => /^(speed|duplex) (?!auto)/.test(l)), ['Включи auto для скорости и duplex на Fa0/1.', 'Set Fa0/1 speed and duplex to auto.'], ['Проверь согласованный режим после изменения.', 'Check the negotiated mode after the change.']),
+    see('SW1', 'show interfaces Fa0/1', 'Full-duplex', ['Проверь результат.', 'Verify the result.'], ['В Full-duplex обе стороны могут передавать одновременно.', 'Full duplex permits simultaneous transmission.']),
+    verifyPC('10.1.1.10', 'PC2'),
+    see('PC2', 'arp -a', '10\\.1\\.1\\.10', ['Найди MAC камеры.', 'Find the camera MAC.'], ['ARP связывает IPv4 с MAC в локальной сети.', 'ARP maps an IPv4 address to a MAC on the LAN.']),
+    see('SW1', 'show mac address-table', 'DYNAMIC +Fa0/1', ['Найди порт по MAC.', 'Locate the MAC on the switch.'], ['Коммутатор учит MAC источника в пределах VLAN.', 'The switch learns the source MAC within the VLAN.']),
+    decide('Как проверить доступность TCP-порта камеры?', 'How would you test a camera TCP port?', ['Открыть TCP-соединение', 'Open a TCP connection'], ['Повторить ping', 'Repeat ping'], 'TCP проверяет конкретную службу. Для UDP нужен подходящий запрос приложения.', 'TCP tests a specific listener. For UDP use a protocol-specific request.', 'ICMP не проверяет порт приложения.', 'ICMP does not test the application port.')
+  ], ['Сначала питание и линия, затем кадры, IP и служба.', 'Check power and link first, then frames, IP and the service.']);
+wireLab.g = ['Оборудование', 'Hardware'];
+const airLab = practice('air', 'radio', ['Радиоплан', 'Radio planning'], ['Режим точки и выбор канала', 'AP mode and channel choice'],
+  ['В учебной аудитории соседние точки занимают каналы 1 и 11. Для эксперимента выбери свободный неперекрывающийся канал шириной 20 МГц на 2,4 ГГц.', 'Nearby APs use channels 1 and 11. In this lab choose a free non-overlapping 20 MHz channel on 2.4 GHz.'],
+  ['AP1 зарегистрирована на WLC. Проверяем радио до подключения клиентов.', 'AP1 has joined the WLC. Test the radios before onboarding clients.'], [
+    see('WLC', 'show ap summary', 'AP1 .*Registered', ['Проверь регистрацию.', 'Check registration.'], ['Контроллер видит AP1.', 'The controller sees AP1.']),
+    see('WLC', 'show ap name AP1 config general', 'AP Mode +: Local', ['Определи режим.', 'Identify the mode.'], ['Local передаёт клиентский трафик через контроллер.', 'Local mode tunnels client traffic to the controller.']),
+    decide('Для филиала нужна локальная коммутация. Что рассмотреть?', 'Which mode supports local switching in a branch?', 'FlexConnect', 'Monitor', 'FlexConnect допускает локальную коммутацию при соответствующей политике.', 'FlexConnect supports local switching with the right policy.', 'Monitor служит для наблюдения за эфиром.', 'Monitor mode scans the air.'),
+    see('WLC', 'show ap dot11 24ghz summary', 'AP1 .*20 .*[(]1[)]', ['Найди ширину и канал.', 'Find width and channel.'], ['Сейчас канал 1, ширина 20 МГц.', 'Currently channel 1, width 20 MHz.']),
+    see('WLC', 'show ap dot11 5ghz summary', 'AP1 .*Up', ['Проверь второе радио.', 'Inspect the second radio.'], ['Диапазон 5 ГГц имеет отдельную настройку.', 'The 5 GHz band has separate settings.']),
+    decide('Какой канал добавить к 1 и 11?', 'Which channel complements 1 and 11?', '6', '3', 'При ширине 20 МГц здесь подходит план 1, 6, 11.', 'The 1, 6, 11 plan works here at 20 MHz.', 'Канал 3 перекрывает канал 1.', 'Channel 3 overlaps channel 1.'),
+    { do: ['Временно назначь канал 6 на AP1.', 'Temporarily assign channel 6 on AP1.'], dev: 'WLC', c: 'ap name AP1 dot11 24ghz channel 6', test: n => +n.radio('AP1', '24').ch === 6, ok: ['Ручной выбор нужен для эксперимента. В рабочей сети учитывай RRM.', 'This manual change is for the experiment. Account for RRM in production.'] },
+    see('WLC', 'show ap dot11 24ghz summary', 'AP1 .*[(]6[)]', ['Проверь назначение.', 'Verify the assignment.'], ['У AP1 теперь канал 6.', 'AP1 now uses channel 6.']),
+    { do: ['Верни автоматический выбор канала.', 'Restore automatic channel selection.'], dev: 'WLC', hide: 1, c: 'ap name AP1 dot11 24ghz channel auto', test: n => !!n.radio('AP1', '24').auto, ok: ['Контроллер снова управляет каналом.', 'Channel selection is back under controller control.'] }
+  ], ['Сначала проверь режим точки и диапазон. После настройки сверь фактический канал.', 'Check AP mode and band first. Verify the actual channel after the change.']);
+
+/* Управление сетью, обслуживание канала и публикация сервисов. */
+lab('svcdesk', ['Серверная', 'Server room'], {
+  SW1: { t: 's', x: 50, y: 50, skew: -7200, cfg: 'hostname SW1\ninterface Vlan1\n ip address 10.0.1.4 255.255.255.0' },
+  SRV: { t: 'v', x: 50, y: 15, tftp: {}, pc: { ip: '10.0.1.10', len: 24, ntp: { st: 2 }, syslog: 1, ftp: { user: 'lab', pass: 'Copy-71' } } },
+  PC1: station(50, 84, '10.0.1.20')
+}, [['SW1', 'Gi0/1', 'SRV', ''], ['PC1', '', 'SW1', 'Fa0/1']]);
+lab('svccall', ['Телефония', 'Voice network'], {
+  R1: { t: 'r', x: 50, y: 50, cfg: 'interface Gi0/0\n ip address 10.0.1.1 255.255.255.0\ninterface Gi0/1\n ip address 198.51.100.1 255.255.255.0' },
+  SW1: { t: 's', x: 50, y: 70 }, SW2: { t: 's', x: 50, y: 30 },
+  PC1: station(23, 92, '10.0.1.10', '10.0.1.1'), SRV: { t: 'v', x: 23, y: 8, pc: { ip: '198.51.100.10', len: 24, gw: '198.51.100.1' } },
+  IP1: { ...station(77, 92, '10.0.1.20', '10.0.1.1'), phone: '8841' }, IP2: { ...station(77, 8, '198.51.100.20', '198.51.100.1'), phone: '8841' }
+}, [['PC1', '', 'SW1', 'Fa0/1'], ['IP1', '', 'SW1', 'Fa0/2'], ['SW1', 'Gi0/1', 'R1', 'Gi0/0'], ['R1', 'Gi0/1', 'SW2', 'Gi0/1'], ['SRV', '', 'SW2', 'Fa0/1'], ['IP2', '', 'SW2', 'Fa0/2']],
+{ flow: [{ id: 'backup', a: 'PC1', b: 'SRV', kb: 90000, port: 445, dscp: 0 }, { id: 'call', a: 'IP1', b: 'IP2', kb: 80, voip: 1 }], rate: { 'R1|Gi0/1': 10000 } });
+lab('svcpub', ['Тестовая площадка', 'Staging network'], {
+  R1: { t: 'r', x: 50, y: 33, cfg: 'interface Gi0/0\n ip address 10.0.1.1 255.255.255.0\ninterface Gi0/1\n ip address 203.0.113.1 255.255.255.0' },
+  SW1: { t: 's', x: 50, y: 60 },
+  PC1: station(50, 9, '203.0.113.10', '203.0.113.1'),
+  WEB: { t: 'v', x: 24, y: 87, pc: { ip: '10.0.1.80', len: 24, gw: '10.0.1.1' } },
+  APP: { t: 'v', x: 76, y: 87, pc: { ip: '10.0.1.90', len: 24, gw: '10.0.1.1' } }
+}, [['PC1', '', 'R1', 'Gi0/1'], ['SW1', 'Gi0/1', 'R1', 'Gi0/0'], ['WEB', '', 'SW1', 'Fa0/1'], ['APP', '', 'SW1', 'Fa0/2']], { svc: { WEB: [80, 443], APP: [80, 443] } });
+const svcView = (dev, c, out, ru, en, a, b) => see(dev, c, out, [ru, en], [a, b]);
+const svcCfg = (dev, c, test, ru, en, a, b, hide = 0) => set(dev, c, test, [ru, en], [a, b], hide);
+const svcPing = () => svcView('SW1', 'ping 10.0.1.10', '!!!!', 'Проверь связь с сервером.', 'Test the path to the server.', 'Ping проверяет доступность адреса. Каждую службу проверь отдельно.', 'Ping tests IP reachability. Verify each service separately.');
+const svcBackup = ftp => {
+  const f = ftp ? 'after.cfg' : 'before.cfg';
+  return { dev: 'SW1', c: (ftp ? 'copy running-config ftp://lab:Copy-71@10.0.1.10/after.cfg' : 'copy running-config tftp:') + '\n10.0.1.10\n' + f,
+    do: ftp ? ['Сохрани новую копию через FTP на 10.0.1.10 под именем after.cfg (lab, пароль Copy-71). Введи адрес и имя файла в ответ на вопросы.', 'Send the updated copy via FTP to 10.0.1.10 as after.cfg (user lab, password Copy-71). Enter the address and filename at the prompts.'] :
+      ['Сохрани running-config по TFTP. На вопросы ответь 10.0.1.10 и before.cfg.', 'Back up running-config over TFTP. Answer the prompts with 10.0.1.10 and before.cfg.'],
+    test: n => n.d.SRV.uploadVia?.[f] === (ftp ? 'ftp' : 'tftp') && !!n.d.SRV.tftp?.[f] && n.d.SRV.tftp[f] === n.text('SW1') && (!ftp || n.d.SRV.tftp['before.cfg'] && n.d.SRV.tftp['before.cfg'] !== n.d.SRV.tftp[f]),
+    ok: ftp ? ['Writing и bytes copied подтверждают передачу. Имя другое, поэтому первая копия сохранилась.', 'Writing and bytes copied confirm transfer. A different name preserves the first backup.'] :
+      ['Сверь число переданных байтов. В этом упражнении сервер хранит снимок текущих настроек.', 'Check the byte count. The lab server now holds a snapshot of the running configuration.'] };
+};
+const svcNatSide = inside => {
+  const i = inside ? 0 : 1, side = inside ? 'inside' : 'outside';
+  return svcCfg('R1', 'interface Gi0/' + i + '\nip nat ' + side, linesOn('R1', 'interface GigabitEthernet0/' + i, 'ip nat ' + side),
+    'Пометь Gi0/' + i + ' как ' + side + '.', 'Mark Gi0/' + i + ' as ' + side + '.',
+    inside ? 'Этот порт смотрит в сеть серверов.' : 'С этой стороны приходит запрос внешнего ПК.',
+    inside ? 'This port faces the servers.' : 'The external PC sends requests from this side.', !inside);
+};
+const servicesPractice = [
+  practice('svcMonitor', 'svcdesk', ['Время, журналы и SNMP', 'Time, logs and SNMP'], ['Подключи коммутатор к мониторингу', 'Connect a switch to monitoring'],
+    ['События коммутатора приходят с неверным временем. Синхронизируй часы, настрой отправку журналов и проверь чтение имени устройства с сервера.', 'The switch reports events with incorrect times. Synchronize its clock, forward logs and read the device name from the server.'],
+    ['SW1 имеет адрес 10.0.1.4 в VLAN 1. На 10.0.1.10 работают NTP, приём syslog и клиент SNMP.', 'SW1 uses 10.0.1.4 on VLAN 1. Host 10.0.1.10 runs NTP, a syslog receiver and an SNMP client.'], [
+      svcView('SW1', 'show clock', '^\\*', 'Проверь часы.', 'Check the clock.', 'Звёздочка перед временем означает, что часам нельзя доверять.', 'The leading asterisk marks the time as unreliable.'),
+      svcPing(),
+      svcCfg('SW1', 'ntp server 10.0.1.10', ['ntp', 'SW1', 'SRV'], 'Укажи сервер NTP.', 'Set the NTP server.', 'В игре синхронизация происходит сразу. На устройстве она занимает время.', 'The game synchronizes immediately. A physical switch takes time.'),
+      svcView('SW1', 'show ntp associations', '\\*~10\\.0\\.1\\.10', 'Найди выбранный источник.', 'Find the selected source.', 'Здесь звёздочка помечает выбранного соседа NTP, а тильда обозначает настроенный адрес.', 'Here the asterisk marks the selected NTP peer and the tilde marks a configured address.'),
+      svcView('SW1', 'show ntp status', 'synchronized, stratum 3', 'Проверь уровень часов.', 'Check the stratum.', 'Сервер имеет stratum 2, у SW1 уровень 3.', 'The server is at stratum 2, so SW1 is at stratum 3.'),
+      svcCfg('SW1', 'logging host 10.0.1.10\nlogging trap notifications', n => n.test({ c: ['log', 'SW1', 'SRV', 5] }) && !n.test({ c: ['log', 'SW1', 'SRV', 6] }), 'Отправляй на сервер события уровней от 0 до 5.', 'Send levels 0 through 5 to the server.', 'Notifications включает уровень 5 и всё более срочное.', 'Notifications includes level 5 and all more severe events.'),
+      svcView('SW1', 'show logging', 'Trap logging: level notifications[\\s\\S]*Logging to 10\\.0\\.1\\.10', 'Сверь получателя и порог.', 'Check destination and threshold.', 'В выводе виден UDP 514. Доставка каждого сообщения не гарантируется.', 'The output shows UDP 514. Delivery of each message is not guaranteed.'),
+      svcCfg('SW1', 'snmp-server group OPS v3 priv\nsnmp-server user mon OPS v3 auth sha AuthPass1 priv aes 128 PrivPass1', n => n.test({ c: ['snmp', 'SRV', 'SW1', { u: 'mon', a: 'AuthPass1', p: 'PrivPass1' }] }) && n.test({ c: ['nosnmp', 'SRV', 'SW1', { u: 'mon', a: 'AuthPass1' }] }),
+        'Настрой SNMPv3 с группой OPS и пользователем mon. Используй учебные ключи из команды.', 'Configure SNMPv3 group OPS and user mon with the lab keys shown.', 'Уровень priv требует аутентификации и шифрования.', 'The priv level requires authentication and encryption.'),
+      svcView('SW1', 'show snmp user', 'User name: mon[\\s\\S]*AES128[\\s\\S]*Group-name: OPS', 'Проверь пользователя и группу.', 'Check the user and group.', 'Здесь видны алгоритмы и имя группы.', 'This lists the algorithms and the group name.'),
+      svcView('SRV', 'snmpget -v3 -l authPriv -u mon -a SHA -A AuthPass1 -x AES -X PrivPass1 10.0.1.4 sysName.0', 'STRING: .*SW1', 'Запроси sysName.0 с сервера.', 'Read sysName.0 from the server.', 'Ответ SW1 подтверждает успешный опрос. В рабочей сети не оставляй ключи в истории команд.', 'SW1 confirms a successful poll. Keep production keys out of command history.')
+    ], ['Сверяй источник времени, адрес получателя syslog и ответ на запрос SNMP.', 'Verify the time source, syslog destination and SNMP response.']),
+  practice('svcBackup', 'svcdesk', ['Копии по TFTP и FTP', 'TFTP and FTP backups'], ['Сохрани настройки до и после изменения', 'Back up before and after a change'],
+    ['Перед изменением порта сними копию. После проверки сохрани результат отдельно. Оба протокола передают данные открыто. Здесь используются только изолированная сеть и учебная запись.', 'Take a snapshot before changing a port. Save the verified result separately. Both protocols send data in clear text. Use only this isolated network and training account.'],
+    ['SW1 в VLAN 1 с адресом 10.0.1.4. SRV принимает TFTP и FTP на 10.0.1.10. PC1 стоит на Fa0/1.', 'SW1 uses 10.0.1.4 on VLAN 1. SRV accepts TFTP and FTP at 10.0.1.10. PC1 uses Fa0/1.'], [
+      svcPing(),
+      svcView('SW1', 'show running-config | include hostname', 'hostname SW1', 'Убедись, что выбран нужный коммутатор.', 'Confirm the switch identity.', 'В running-config видны текущие настройки.', 'Running-config shows the active configuration.'),
+      svcBackup(false),
+      svcCfg('SW1', 'interface Fa0/1\ndescription DESK1', linesOn('SW1', 'interface FastEthernet0/1', 'description DESK1'), 'Подпиши порт рабочего места DESK1.', 'Label the desk port DESK1.', 'Старая копия ещё не содержит этой строки.', 'The old backup does not contain this line.'),
+      svcView('SW1', 'show running-config | include description', 'description DESK1', 'Проверь новую подпись.', 'Verify the new description.', 'Изменение уже в рабочей конфигурации.', 'The change is in the running configuration.'),
+      verifyPC('10.0.1.4'), svcBackup(true),
+      { dev: 'SW1', c: 'write memory', saved: 'SW1', do: ['Сохрани изменения на SW1.', 'Save the change locally on SW1.'], ok: ['Резервная копия на сервере не обновляет startup-config сама.', 'A remote backup does not update startup-config automatically.'] },
+      svcView('SW1', 'show startup-config | include description', 'description DESK1', 'Убедись, что подпись переживёт перезагрузку.', 'Check that the label will survive a restart.', 'Строка есть в загрузочной конфигурации.', 'The line appears in startup-config.')
+    ], ['Храни разные версии и сверяй, что именно копируешь. Для рабочей сети предпочитай защищённую передачу.', 'Keep separate versions and verify the source. Prefer secure transfers in production.']),
+  practice('svcQueue', 'svccall', ['QoS для голоса', 'Voice QoS'], ['Очередь на канале 10 Мбит/с', 'Queueing on a 10 Mbps circuit'],
+    ['Во время передачи файлов речь прерывается. Скорость физического порта выше тарифа. Перенеси очередь на свой роутер и выдели приоритет голосу.', 'Calls break up during file transfers. The physical port is faster than the service rate. Move the queue onto your router and give voice priority.'],
+    ['Адреса и маршрутизация готовы. IP1 отправляет голос с DSCP EF к IP2. PC1 копирует данные на SRV. За Gi0/1 тариф 10 Мбит/с.', 'Addressing and routing are ready. IP1 sends DSCP EF voice to IP2 while PC1 backs up to SRV. Gi0/1 leads to a 10 Mbps service.'], [
+      svcView('R1', 'show ip interface brief', 'GigabitEthernet0/1 .*198\\.51\\.100\\.1', 'Найди выход к IP2.', 'Find the egress toward IP2.', 'Политика нужна на выходе Gi0/1.', 'The policy belongs on Gi0/1 in the output direction.'),
+      svcCfg('R1', 'class-map match-any VOICE\nmatch dscp ef', linesOn('R1', 'class-map match-any VOICE', 'match dscp ef'), 'Выдели класс VOICE по DSCP EF.', 'Match DSCP EF in class VOICE.', 'Классификация читает существующую метку.', 'Classification reads the existing marking.'),
+      svcView('R1', 'show class-map', 'VOICE[\\s\\S]*dscp ef', 'Проверь критерий.', 'Verify the match.', 'Числовое значение EF равно 46.', 'The numeric value of EF is 46.'),
+      svcCfg('R1', 'policy-map Q\nclass VOICE\npriority percent 20\nclass class-default\nfair-queue', linesOn('R1', 'policy-map Q', 'class VOICE', 'priority percent 20', 'class class-default', 'fair-queue'), 'В Q выдели голосу 20 процентов приоритетной очереди. Остальным дай fair-queue.', 'In Q allocate 20 percent to the voice priority queue and use fair queueing for other traffic.', 'При перегрузке голос обслуживается в приоритетной очереди с ограничением.', 'Under congestion the priority queue serves voice within its limit.'),
+      svcView('R1', 'show policy-map Q', 'Class VOICE[\\s\\S]*priority 20[\\s\\S]*fair-queue', 'Сверь оба класса.', 'Verify both classes.', 'Сама карта ещё не управляет интерфейсом.', 'The map alone does not control an interface.'),
+      svcCfg('R1', 'policy-map SH\nclass class-default\nshape average 9500000\nservice-policy Q', linesOn('R1', 'policy-map SH', 'class class-default', 'shape average 9500000', 'service-policy Q'), 'В SH задай shaping 9,5 Мбит/с и подключи Q.', 'Shape to 9.5 Mbps in SH and attach Q.', 'Для этой сети оставляем запас до тарифа. Команда принимает биты в секунду.', 'This lab leaves headroom below the service rate. The command takes bits per second.'),
+      svcView('R1', 'show policy-map SH', '9500000[\\s\\S]*service-policy Q', 'Убедись, что Q вложена в SH.', 'Check that Q is nested in SH.', 'Родитель ограничивает поток, дочерняя политика обслуживает очереди.', 'The parent shapes the aggregate and the child schedules the queues.'),
+      svcCfg('R1', 'interface Gi0/1\nservice-policy output SH', n => linesOn('R1', 'interface GigabitEthernet0/1', 'service-policy output SH')(n) && n.test({ c: ['voip', 'IP1', 'IP2'] }) && n.test({ c: ['rate', 'PC1', 'SRV', 4000] }), 'Примени SH на выходе Gi0/1.', 'Apply SH outbound on Gi0/1.', 'В модели голос проходит, а копирование продолжает работать.', 'The simulation now carries voice while the backup keeps running.', 1),
+      svcView('R1', 'show policy-map interface Gi0/1', 'Service-policy output: SH[\\s\\S]*VOICE', 'Проверь счётчики под нагрузкой.', 'Inspect counters under load.', 'Смотри потери по классу VOICE отдельно от общего счётчика.', 'Check VOICE drops separately from aggregate drops.')
+    ], ['Сначала найди узкое место, затем выбери направление и проверь политику под нагрузкой.', 'Locate the bottleneck, choose the direction and verify the policy under load.']),
+  practice('svcPublish', 'svcpub', ['Статический NAT и проброс порта', 'Static NAT and port forwarding'], ['Выдай адрес приложению и порт сайту', 'Map an address for an app and a port for a website'],
+    ['На тестовой площадке WEB нужен только внешний TCP 443. Для APP выделен отдельный адрес целиком. Сравни две строки трансляции и запросы со стороны PC1.', 'On a staging network WEB needs only external TCP 443. APP gets an entire address. Compare the translation entries and requests from PC1.'],
+    ['Сети и шлюзы настроены. WEB 10.0.1.80 и APP 10.0.1.90 принимают HTTP и HTTPS. Внешний ПК в 203.0.113.0/24.', 'Networks and gateways are set. WEB at 10.0.1.80 and APP at 10.0.1.90 serve HTTP and HTTPS. The external PC is in 203.0.113.0/24.'], [
+      svcView('R1', 'show ip interface brief', '10\\.0\\.1\\.1[\\s\\S]*203\\.0\\.113\\.1', 'Определи стороны NAT.', 'Identify the NAT sides.', 'Gi0/0 ведёт к серверам, Gi0/1 к внешнему ПК.', 'Gi0/0 faces the servers and Gi0/1 faces the external PC.'),
+      svcNatSide(true), svcNatSide(false),
+      svcView('R1', 'show ip nat statistics', 'Outside interfaces:[\\s\\S]*0/1[\\s\\S]*Inside interfaces:[\\s\\S]*0/0', 'Проверь роли в статистике.', 'Verify both roles in the statistics.', 'Теперь добавь правила трансляции.', 'Now add translation rules.'),
+      svcCfg('R1', 'ip nat inside source static tcp 10.0.1.80 443 203.0.113.20 443', n => { const r = n.talk('PC1', '203.0.113.20', { proto: 'tcp', port: 443 }); return r.ok && r.f.dev === 'WEB' && !n.test({ c: ['tcp', 'PC1', '203.0.113.20', 80] }); }, 'Пробрось TCP 443 с 203.0.113.20 на WEB, порт 443.', 'Forward TCP 443 on 203.0.113.20 to WEB port 443.', 'Проверка подтвердила HTTPS и отсутствие трансляции HTTP.', 'The check confirmed HTTPS connectivity without forwarding HTTP.'),
+      svcView('PC1', 'curl https://203.0.113.20', '<html>', 'Открой сайт по HTTPS.', 'Request the HTTPS site.', 'Для проверки конкретного порта используй приложение.', 'Use an application to test the specific port.'),
+      svcCfg('R1', 'ip nat inside source static 10.0.1.90 203.0.113.30', n => n.d.R1.g.includes('ip nat inside source static 10.0.1.90 203.0.113.30') && [80, 443].every(port => { const r = n.talk('PC1', '203.0.113.30', { proto: 'tcp', port }); return r.ok && r.f.dev === 'APP'; }), 'Назначь APP внешний адрес 203.0.113.30 целиком.', 'Map APP to the entire external address 203.0.113.30.', 'У статической трансляции адреса нет номера порта.', 'A static address mapping has no port number.', 1),
+      svcView('R1', 'show ip nat translations', '203\\.0\\.113\\.30 +10\\.0\\.1\\.90', 'Сравни две строки таблицы.', 'Compare the table entries.', 'Inside global виден снаружи. Inside local принадлежит самому серверу.', 'Inside global is the external representation. Inside local is the server address.'),
+      svcView('PC1', 'curl http://203.0.113.30', '<html>', 'Проверь APP по HTTP.', 'Test APP over HTTP.', 'Порт 80 проходит через трансляцию всего адреса.', 'Port 80 works through the whole-address mapping.'),
+      verifyPC('203.0.113.30')
+    ], ['Статический NAT меняет адрес. Статический PAT учитывает ещё протокол и порт. Доступ ограничивай отдельными правилами.', 'Static NAT maps an address. Static PAT also matches protocol and port. Apply separate access controls.'])
+];
+for (const lesson of servicesPractice) lesson.g = ['Службы', 'Services'];
+
+const autoLab = practice('automation', 'sites', ['Автоматизация сети', 'Network automation'], ['От JSON до проверки изменения', 'From JSON to verification'],
+  ['После замены линии инвентаризация показывает {"name":"Gi0/1","enabled":true,"oper":"down"}. Подготовь изменение для двух офисов. REST и инструменты здесь разбираем на примере, фактическое состояние смотри в IOS.', 'After a link replacement the inventory reports {"name":"Gi0/1","enabled":true,"oper":"down"}. Plan a change across two offices. REST and tools are illustrated examples. Verify actual state in IOS.'],
+  ['Линия уже подключена. Снимок инвентаризации сделан до ремонта.', 'The link is connected. The inventory snapshot predates the repair.'], [
+    decide('В JSON поле enabled имеет значение true. Какой это тип?', 'The JSON field enabled contains true. What type is it?', 'boolean', 'string', 'У логического значения нет кавычек.', 'A Boolean has no quotes.', 'Строка выглядела бы как "true".', 'A string would read "true".'),
+    decide('Как прочитать ресурс без изменения?', 'How do you read the resource without modifying it?', 'GET', 'DELETE', 'GET запрашивает текущее представление.', 'GET requests the current representation.', 'DELETE запрашивает удаление ресурса.', 'DELETE requests resource deletion.'),
+    decide('Какое поле показывает фактическое состояние в этом примере?', 'Which field represents operational state in this example?', 'oper', 'enabled', 'Значение down описывает состояние в момент опроса.', 'The value down describes the state at poll time.', 'enabled показывает административное разрешение.', 'enabled represents administrative intent.'),
+    see('R1', 'show ip interface brief', 'GigabitEthernet0/1 +10\\.12\\.0\\.1 .*up +up', ['Сверь снимок с R1.', 'Compare the snapshot with R1.'], ['Сейчас up/up. Перед записью запроси свежие данные.', 'The link is up/up now. Refresh the data before writing.']),
+    decide('Нужно изменить одно поле. API поддерживает оба метода.', 'Change one field. The API supports both methods.', 'PATCH', 'PUT', 'PATCH применяет частичное изменение по контракту API.', 'PATCH applies a partial change according to the API contract.', 'PUT обычно заменяет представление ресурса целиком.', 'PUT normally replaces the entire representation.'),
+    decide('Что посмотреть перед terraform apply?', 'What should you inspect before terraform apply?', 'terraform plan', 'terraform version', 'Проверь, какие ресурсы будут изменены или удалены.', 'Inspect which resources will change or be destroyed.', 'Версия не показывает будущие изменения.', 'The version does not describe planned changes.'),
+    decide('Как проверить поддерживающий этот режим плейбук Ansible без применения?', 'How do you preview a compatible Ansible playbook without applying it?', '--check', '--verbose', 'Check mode прогнозирует изменения у поддерживаемых модулей.', 'Check mode predicts changes for supported modules.', 'Подробный вывод не предотвращает изменения.', 'Verbose output does not prevent changes.'),
+    decide('Какая сторона SDN-контроллера обращена к приложениям?', 'Which side of an SDN controller faces applications?', 'Northbound', 'Southbound', 'Приложение запрашивает данные через northbound API.', 'An application queries the northbound API.', 'Southbound связывает контроллер с устройствами.', 'Southbound connects the controller to devices.'),
+    see('R2', 'ping 10.12.0.1', 'Success rate is (80|100)', ['Проверь стык со стороны R2.', 'Test the link from R2.'], ['Ответ API не доказывает прохождение трафика. Сверь результат с проверкой с другого конца.', 'An API response cannot prove reachability. Validate from the other end.'])
+  ], ['Сними состояние, проверь план, начни с одного устройства и сравни результат с исходным.', 'Capture state, review the plan, start with one device and compare the result with the baseline.']);
+autoLab.g = ['Автоматизация', 'Automation'];
+
 G.LESSONS = [
   { id: 'start', min: 2, t: ['Как устроена игра', 'How the game works'], sub: ['Одна поломка от звонка до сохранения', 'One fault, from the call to the save'], k: 1, apply: { SW1: 'interface Fa0/2\n shutdown' },
     read: [
@@ -236,6 +576,7 @@ G.LESSONS = [
       ['4 октября 2021 года Facebook, Instagram и WhatsApp на несколько часов пропали для всего мира. Команда, запущенная при плановых работах, отключила магистраль компании. Серверы DNS при этом работали, но без связи с дата-центрами сами убрали себя из интернета. Имя `facebook.com` стало некому перевести в адрес.', 'On October 4, 2021, Facebook, Instagram and WhatsApp vanished for the whole world for several hours. A command issued during routine maintenance took down the company\'s backbone. The DNS servers were still running, but once they lost the data centers they withdrew themselves from the internet. There was nobody left to turn the name `facebook.com` into an address.', 'fb'],
       ['**DNS** работает как контакты в телефоне: ты помнишь имя, а звонит телефон на номер. Компьютеры ходят только по адресам, поэтому перед каждым сайтом спрашивают у DNS-сервера, какой у него адрес.', '**DNS** works like the contacts in your phone: you remember the name, the phone dials the number. Computers only travel by address, so before opening a site they ask a DNS server for it.'],
       ['Пропали контакты, и кажется, что пропала связь. Для человека «интернет не работает». Для тебя это два разных случая, и различают их две команды: ping по адресу и `nslookup` по имени.', 'Lose your contacts and it feels like you lost your signal. To a person, "the internet is down". To you those are two different cases, and two commands tell them apart: ping by address and `nslookup` by name.'],
+      ['Если ввести `nslookup 10.50.1.22`, компьютер ищет имя по адресу. Для запроса PTR он разворачивает октеты в `22.1.50.10.in-addr.arpa`. Адрес устройства остаётся прежним. NXDOMAIN означает, что такого имени в DNS нет. Связь проверь отдельно через `ping 10.50.1.22`.', 'With `nslookup 10.50.1.22` the computer looks up a name by address. For a PTR query it reverses the octets to form `22.1.50.10.in-addr.arpa`. The device address stays the same. NXDOMAIN means the name does not exist in DNS. Test connectivity separately with `ping 10.50.1.22`.'],
       ['Касса сейчас не проводит карты. Разберись, связь это или имена.', 'The register can\'t take cards right now. Work out if it is the connection or the names.'] ],
     steps: [
       { do: ['Проверь связь, без всяких имён:', 'Test the connection, no names involved:'], dev: 'KASSA', c: 'ping 8.8.8.8', out: 'Reply from 8\\.8\\.8\\.8', ok: ['Интернет есть. Провод, адрес, шлюз и провайдер в порядке, всё это больше не проверяем.', 'The internet is there. Cable, address, gateway and provider are fine, so you can stop checking those.'] },
@@ -494,6 +835,7 @@ G.LESSONS = [
       see('LAP1', 'ipconfig', '10\\.0\\.20\\.', ['Проверь адрес ноутбука.', 'Check the laptop address.'], ['Адрес из 10.0.20.0/24 подтверждает выбор клиентской сети.', 'An address in 10.0.20.0/24 confirms the client network.']),
       verifyPC('10.0.20.1', 'LAP1')
     ], ['Policy Tag связывает WLAN с Policy Profile. Проверяй назначение тега на конкретной точке.', 'A policy tag maps a WLAN to a policy profile. Verify the tag assigned to the specific AP.']),
+  ...routingPractice, ...securityPractice, addressingLab, ...servicesPractice, wireLab, airLab, autoLab,
 ];
 
 /* По тикетам: les урок к теме, plan до ремонта (без ответа), lost лишний шаг после потери настроек, how/why/not/real разбор после */
