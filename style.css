@@ -277,3 +277,9 @@ body,#sheet,#cap,#wlc{padding-left:var(--sl);padding-right:var(--sr)}
 .reviewSteps strong{display:block;color:var(--y);border-left:3px solid;padding-left:10px;margin:12px 0}
 .reviewSteps li{margin:7px 0}.reviewSteps ul{padding-left:20px}.reviewSteps .row{margin-top:14px}
 .reviewSteps .btn{min-height:44px;flex:1}.reviewSteps .btn:disabled{opacity:.45}
+#cloud{margin:24px 0 12px}
+#cloud p,#cloud details{margin:10px 0}
+#cloud input{display:block;width:100%;min-height:48px;margin:6px 0 12px;padding:8px 12px;color:var(--text);background:var(--deep);border:1px solid var(--line);border-radius:8px;font:16px var(--mono)}
+#cloud summary{padding:10px 0;cursor:pointer;color:var(--a)}
+#cloud .row{flex-wrap:wrap}
+#cloud .row button{flex:1 1 140px}

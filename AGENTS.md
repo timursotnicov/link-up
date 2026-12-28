@@ -5,9 +5,9 @@
 
 ## Запуск и проверка
 ```
-npm install
+npm install                       # Node.js 22.13+ для тестов с SQLite
 npm start                          # игра на http://127.0.0.1:8123
-npm test                           # 24 быстрых проверок без браузера, 1-2 минуты
+npm test                           # 25 быстрых проверок без браузера, 1-2 минуты
 npm run test:ui -- lessons touch   # только нужные браузерные, имена в test/run.mjs
 npm run test:all                   # всё, около 7 минут, один раз в конце большой работы
 ```

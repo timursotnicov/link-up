@@ -10,7 +10,7 @@
     "test:all": "node test/run.mjs all"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13"
   },
   "devDependencies": {
     "http-server": "^14.1.1",

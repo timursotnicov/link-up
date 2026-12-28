@@ -47,8 +47,12 @@ const phone = () => matchMedia('(pointer:coarse)').matches;
 /* Две версии одного документа с разных устройств или вкладок. Заработанное не пропадает, настройки берутся из более новой */
 function merge(id, a, b) {
   if (!a || !b) return a || b; const [o, n] = tm(a) < tm(b) ? [a, b] : [b, a], r = { ...o, ...n }, mx = (x = {}, y = {}, f = Math.max) => { const z = { ...x }; for (const k in y) z[k] = k in z ? f(z[k], y[k]) : y[k]; return z; };
+  if (id === HOME && (o.rs || 0) !== (n.rs || 0)) {
+    const reset = (o.rs || 0) > (n.rs || 0) ? o : n;
+    return { ...reset, paid: Math.max(o.paid || 0, n.paid || 0), best: mx(o.best, n.best), t: Math.max(tm(o), tm(n)) };
+  }
   if (id === 'me') { r.xp = Math.max(o.xp, n.xp); if (o.calls || n.calls) r.calls = Math.max(o.calls || 0, n.calls || 0); r.days = mx(o.days, n.days); r.top = mx(o.top, n.top, (x, y) => y[1] >= x[1] ? y : x); r.wild = { ...o.wild, ...n.wild }; }
-  else if (id === 'les') { r.m = { ...n.m, ...o.m }; r.best = mx(o.best, n.best); }
+  else if (id === 'les') { r.m = mx(o.m, n.m, (x, y) => x < y ? x : y); r.best = mx(o.best, n.best); }
   else if (id === 'free') r.m = mx(o.m, n.m);
   else if (id === 'calc') Object.assign(r, window.CALC.merge(o, n));
   else if (id === 'day') Object.assign(r, EX.merge(o, n));
@@ -64,7 +68,7 @@ function merge(id, a, b) {
   r.t = Math.max(tm(o), tm(n)); return r;
 }
 function put(id, v) {
-  const d = disk()[id], old = S.docs[id]; v = { ...stamp(id, v, old), t: Date.now() }; if (d && tm(d) > tm(old)) { const m = merge(id, v, d); if (id.startsWith('c_') && sig(id, work(id, m)) !== sig(id, work(id, v)) || m.alt) setTimeout(() => refresh(new Set([id])), 0); v = { ...m, t: v.t }; } else if (old && body(old) === body(v)) return; /* в другой вкладке успели поиграть */
+  const d = disk()[id], old = S.docs[id]; v = { ...stamp(id, v, old), t: Math.max(Date.now(), tm(old) + 1, tm(d) + 1) }; if (d && tm(d) > tm(old)) { const m = merge(id, v, d); if (id.startsWith('c_') && sig(id, work(id, m)) !== sig(id, work(id, v)) || m.alt) setTimeout(() => refresh(new Set([id])), 0); v = { ...m, t: v.t }; } else if (old && body(old) === body(v)) return; /* в другой вкладке успели поиграть */
   S.docs[id] = v; local(); Sync.dirty.add(id); clearTimeout(Sync.tm); Sync.tm = setTimeout(flush, 1200);
 }
 const ref_ = id => Sync.db.collection('data/users/' + Sync.uid).doc(id);
@@ -75,6 +79,7 @@ function recv(id, v) {
   const m = merge(id, my, v), ch = body(m) !== body(my); S.docs[id] = ch || body(m) !== body(v) ? { ...m, t: Math.max(Date.now(), m.t + 1) } : m; return ch;
 }
 async function flush() {
+  if (cloud) { Sync.dirty.clear(); return cloud.run(); }
   if (!Sync.db || Sync.busy) return; Sync.busy = true; let fresh = new Set();
   while (Sync.dirty.size) {
     const id = [...Sync.dirty][0]; Sync.dirty.delete(id);
@@ -91,13 +96,41 @@ function undoPhantom() {
   x.redo = 'coffee-5'; delete x.st['coffee-5']; x.t = (d.t || 0) + 1; S.docs.c_coffee = x; local(); return 1;
 }
 undoPhantom();
+/* Pages хранит снимок целиком. Сначала собираем новую копию, затем обновляем экран. */
+function rememberPages(db, docs) {
+  Sync.base = { db, ...Object.fromEntries(Object.entries(docs).map(([id, v]) => [id, tm(v)])) };
+  local();
+}
+function receivePages(docs, db) {
+  keep();
+  const base = Sync.base.db === db ? Sync.base : {};
+  const next = { ...S.docs }, fresh = new Set();
+  for (const [id, raw] of Object.entries(docs)) {
+    if (!/^(me|intro|day|cards|les|calc|free|c_[\w-]+)$/.test(id) || !isO(raw)) throw 503;
+    const remote = clean(id, JP(raw)), mine = next[id];
+    if (canon(mine) === canon(remote)) continue;
+    // Только одна сторона редактировала документ. Важно сохранить и удаления.
+    if (mine && tm(remote) !== tm(mine) && tm(remote) === base[id]) continue;
+    const combined = mine && tm(remote) !== tm(mine) && tm(mine) === base[id] ? remote : merge(id, mine, remote);
+    if (mine && canon(combined) !== canon(remote) && canon(combined) !== canon(mine)) {
+      combined.t = Math.max(Date.now(), tm(mine) + 1, tm(remote) + 1);
+    }
+    if (canon(combined) !== canon(mine)) { next[id] = combined; fresh.add(id); }
+  }
+  if (fresh.size) { S.docs = next; undoPhantom(); local(); }
+  return fresh;
+}
+const cloud = !window.claude?.use && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))
+  ? window.linkCloud?.({ tr, snapshot: () => JSON.stringify(S.docs), receive: receivePages, remember: rememberPages, changed: refresh, full: () => Sync.full, canon }) : null;
 async function connect() {
+  if (cloud) return cloud.run();
   const c = window.claude; if (!c?.use) return;
   const [db, user] = await Promise.all([c.use('db'), c.use('user')]), uid = await user?.id(); if (!db || !uid) return;
   Sync.db0 = db; Sync.uid = uid; await pull();
 }
 /* Прочитать всё из облака: при запуске и при каждом возвращении в игру. До первого ответа ничего не пишем */
 async function pull() {
+  if (cloud) { Sync.last = Date.now(); return cloud.run(); }
   const db = Sync.db0; if (!db || Sync.pull) return; keep(); Sync.pull = 1; Sync.last = Date.now(); clearTimeout(Sync.pt);
   try {
     const snap = await db.collection('data/users/' + Sync.uid).get(); if (snap.metadata?.fromCache) { Sync.pt = setTimeout(pull, 8000); return; }
@@ -1122,7 +1155,7 @@ function drawMe() {
   ${domains(exam()?.id || 'ccna')}${exam() && exam().id !== 'ccna' ? `<details><summary>${tr('Темы CCNA v1.1', 'CCNA v1.1 topics')}</summary>${domains('ccna')}</details>` : ''}
   ${tp.length ? `<details class="all"><summary>${tr(`Все темы, что встречались: ${tp.length}, слабые сверху`, `All topics met so far: ${tp.length}, weakest first`)}</summary><div class="top3">${tp.map(([t, a]) => `<div><span>${esc(tr(t, TE[t] || t))}</span><span class="bar"><i style="width:${a[0] / a[1] * 100}%"></i></span><span>${a[0]} ${tr('из', 'of')} ${a[1]}</span></div>`).join('')}</div></details>` : ''}
   <div class="seg" role="group" aria-label="Language">${[['en', 'English'], ['ru', 'Русский']].map(l => `<button data-act="lang:${l[0]}" aria-pressed="${window.LANG === l[0]}">${l[1]}</button>`).join('')}</div>
-  <label class="sw"><input type="checkbox" id="s-chips" data-act="chips" ${m.chips ? 'checked' : ''}>${tr('Кнопки с вариантами команд в консоли', 'Command suggestion buttons in the console')}</label><p class="sm dim">${esc(NOTE())}</p></div>`;
+  <label class="sw"><input type="checkbox" id="s-chips" data-act="chips" ${m.chips ? 'checked' : ''}>${tr('Кнопки с вариантами команд в консоли', 'Command suggestion buttons in the console')}</label>${cloud ? cloud.panel() : '<p class="sm dim">' + esc(NOTE()) + '</p>'}</div>`;
 }
 
 const hot = window.claude?.hot; hot?.snapshot?.(() => { keep(); return { h: T ? T.mode === 'story' ? 'c-' + T.cl.id : T.mode === 'proj' ? 'p-kettle2' : T.tp ? 't-' + T.tp : T.L ? 'learn' : 'shift' : view }; });
