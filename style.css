@@ -283,3 +283,17 @@ body,#sheet,#cap,#wlc{padding-left:var(--sl);padding-right:var(--sr)}
 #cloud summary{padding:10px 0;cursor:pointer;color:var(--a)}
 #cloud .row{flex-wrap:wrap}
 #cloud .row button{flex:1 1 140px}
+
+/* Controller exercises use the system keyboard, with the IOS console below. */
+.inc.ls #les.workshop{max-height:80%;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+#les.workshop pre,#job{font:14px/1.48 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;background:#061d20;color:#d5efe6;border-radius:10px;padding:12px;min-width:0;max-width:100%;user-select:text;-webkit-user-select:text}
+#job{font-size:16px;width:100%;max-height:33vh;white-space:pre;overflow:auto;border:1px solid var(--a);resize:vertical}
+#les.workshop summary{cursor:pointer;padding:6px 0;color:var(--a)}
+#jobErr{font-weight:600;line-height:1.45}#jobErr:empty{display:none}
+#les.workshop .result{border-left:4px solid var(--a)}
+.labFree{min-width:0;padding:12px;background:var(--up);border-radius:12px}
+.labFree summary{font-weight:700;cursor:pointer;padding:6px}
+.labFree p,.labFree label,.labFree pre{display:block;margin:10px 0}
+.labFree textarea{display:block;width:100%;font:16px/1.45 var(--mono);background:#061d20;color:#d5efe6;border-radius:8px;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+.labFree pre[hidden]{display:none}
+#jobErr{white-space:pre-wrap}

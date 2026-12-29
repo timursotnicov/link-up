@@ -508,7 +508,7 @@ const apiPing = () => see('R2', 'ping 10.12.0.1', 'Success rate is (80|100)',
   ['Ответ пришёл с другой стороны стыка. Для проверки приложения нужен отдельный тест.', 'The far end replied. An application still needs its own test.']);
 function apiLab(id, title, sub, intro, source, example, steps, sum) {
   const lab = practice(id, 'sites', title, sub, [...intro, source],
-    ['R1 и R2 соединены через Gi0/1. Запросы и ответы даны как примеры. В терминале работает IOS.', 'R1 and R2 share a link on Gi0/1. Requests and replies are examples. The terminal runs IOS.'], steps, sum);
+    ['R1 и R2 соединены через Gi0/1. В редакторе работает учебная модель, в консоли устройства работает IOS.', 'R1 and R2 share a link on Gi0/1. Use the simulated editor and the IOS device console.'], steps, sum);
   lab.g = autoLab.g; lab.example = example;
   return lab;
 }
@@ -526,14 +526,10 @@ const apiLabs = [
       apiUp('R1'), apiUp('R2'), apiPing()
     ], ['Сравни время снимка, состояние обоих концов и ответ на трафик.', 'Compare snapshot time, both ends and traffic results.']),
   apiLab('ansible', ['Ansible для Cisco IOS', 'Ansible for Cisco IOS'], ['Выкати изменение на два роутера', 'Roll out a change to two routers'],
-    ['В inventory группа edge содержит R1 и R2. Для каждого задана переменная peer с именем соседа. Ниже задача плейбука. Сначала проверь один узел через ansible-playbook edge.yml --limit R1 --check --diff. Затем примени без --check и проверь результат.', 'Inventory group edge contains R1 and R2. Each host has a peer variable naming its neighbor. Here is one playbook task. Preview one host with ansible-playbook edge.yml --limit R1 --check --diff. Then apply without --check and verify.'],
+    ['Подпиши оба конца стыка.', 'Label both ends of the link.'],
     ['Ansible · ios_interfaces', 'https://docs.ansible.com/ansible/latest/collections/cisco/ios/ios_interfaces_module.html'],
-    '- cisco.ios.ios_interfaces:\n    config:\n      - name: GigabitEthernet0/1\n        description: "TO-{{ peer }}"\n    state: merged', [
+    '', [
       apiUp('R1'),
-      decide('Как ограничить запуск одним узлом из группы edge?', 'How do you target one host in edge?', '--limit R1', '--tags R1', 'Limit сужает набор узлов.', 'Limit narrows the host set.', 'Теги выбирают задачи.', 'Tags select tasks.'),
-      decide('Какой режим покажет прогноз без применения у поддерживаемого модуля?', 'Which option previews changes for a supported module?', '--check', '--diff', 'Check mode моделирует применение.', 'Check mode simulates a run.', 'Diff показывает различия и сам по себе допускает запись.', 'Diff shows differences and by itself allows writes.'),
-      decide('На R1 peer равен R2. Что получится из TO-{{ peer }}?', 'On R1 peer is R2. What does TO-{{ peer }} render as?', 'TO-R2', 'TO-R1', 'Подставляется значение переменной соседа.', 'The neighbor variable supplies the value.', 'R1 это текущий узел.', 'R1 is the current host.'),
-      decide('Какой state добавит указанную настройку с сохранением остальных?', 'Which state merges the requested setting with existing configuration?', 'merged', 'deleted', 'Merged объединяет настройки ресурса.', 'Merged combines the resource settings.', 'Deleted удаляет настройки.', 'Deleted removes settings.'),
       apiLabel('R1','TO-R2'), apiRead('R1','TO-R2'), apiLabel('R2','TO-R1',1), apiRead('R2','TO-R1'),
       decide('Повторный прогон той же задачи без расхождений. Что ожидаешь от идемпотентного модуля?', 'Run the same task again with no drift. What should an idempotent module report?', 'changed=false', 'changed=true', 'Целевое состояние уже достигнуто.', 'The target state already holds.', 'Проверь нормализацию данных и изменения между запусками.', 'Check normalization and changes between runs.'), apiPing()
     ], ['Ограничь охват, проверь разницу, примени и повтори проверку.', 'Limit scope, inspect the diff, apply and verify again.']),

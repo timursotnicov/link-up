@@ -768,7 +768,7 @@ function ticketReview(list, tests = [], changes = '', current = false) {
   return walkthrough(pages);
 }
 function lessonReview(L) {
-  return walkthrough(L.steps.map((s, i) => [tr('Шаг ', 'Step ') + (i + 1), `<p>${md(s.do)}</p>${s.c ? '<pre class="fx">' + esc(s.dev + '\n' + s.c) + '</pre>' : ''}${s.q ? '<p>' + esc(P(s.q[0][0])) + '</p>' : ''}<strong>${md(s.q ? s.q[0][1] : s.ok)}</strong>`]));
+  return walkthrough(L.steps.map((s, i) => [tr('Шаг ', 'Step ') + (i + 1), `<p>${md(s.do)}</p>${s.work ? '<pre class="fx">' + esc(Workshop.files[s.work][2]) + '</pre>' : s.c ? '<pre class="fx">' + esc(s.dev + '\n' + s.c) + '</pre>' : ''}${s.q ? '<p>' + esc(P(s.q[0][0])) + '</p>' : ''}<strong>${md(s.q ? s.q[0][1] : s.ok)}</strong>`]));
 }
 
 function finish() {
@@ -895,7 +895,19 @@ let from = sessionStorage.getItem('from') || '';
 const cmd = (d, c) => { const l = d && CL.find(x => x.id === 'coffee').net.dev[d]; return `<pre class="fx">${l ? `<span>${esc(l.pc ? l.label : d)}</span>\n` : ''}${esc(c)}</pre>`; };
 const src = (n, u) => `<a class="sm" href="${esc(u)}" target="_blank" rel="noopener">${tr('Источник: ', 'Source: ')}${esc(n)}</a>`;
 const figOf = L => L.fig ? `<div class="fig${L.fig.a ? ' ar' : ''}">${L.fig.c.map(c => `<div><b>${esc(c[0])}</b><span>${esc(P(c[1]))}</span></div>`).join('')}</div>` : '';
-const readOf = L => { const o = L.read.map(p => p[2] ? `<div class="tag"><p>${md(p)}</p>${src(...p[2])}</div>` : `<p>${md(p)}</p>`), k = L.read[0][2] ? 1 : 0; o.splice(k, 0, L.example ? '<pre class="fx">' + esc(L.example) + '</pre>' : figOf(L)); return o.join(''); };
+const readOf = L => {
+  const o = L.read.map((p,i) => {
+    let html = p[2] ? `<div class="tag"><p>${md(p)}</p>${src(...p[2])}</div>` : `<p>${md(p)}</p>`;
+    for (const key of L.samples?.[i] || []) {
+      const [name,,body] = Workshop.files[key];
+      html += `<h3>${name}</h3><pre class="fx">${esc(body)}</pre><a class="btn alt" download="${name}" href="data:text/plain;charset=utf-8,${encodeURIComponent(body+'\n')}">${tr('Скачать','Download')} ${name}</a>`;
+    }
+    if (L.samples && (i === 3 || i === 5)) html += '<pre class="fx">'+esc(i === 3 ? L.offline : L.commands)+'</pre>';
+    return html;
+  });
+  o.splice(L.read[0][2] ? 1 : 0, 0, L.example ? '<pre class="fx">' + esc(L.example) + '</pre>' : figOf(L));
+  return o.join('');
+};
 const mins = n => tr(plur(n, 'минута', 'минуты', 'минут'), `${n} min`);
 function drawLearn() {
   const completed = LS.filter(l => learned(l.id)).length, independent = LS.filter(l => bestLab(l) === l.steps.length).length;
@@ -907,6 +919,20 @@ function drawLearn() {
 function drawLesson() {
   const L = LS.find(l => l.id === view.slice(2));
   app.innerHTML = top(P(L.t), from ? 'story:' + from : 'learn') + `<div class="wrap rd"><p class="dim">${esc(P(L.sub))}</p>${readOf(L)}<button class="btn" data-act="lrun:${L.id}">${tr('К практике', 'Start the practice')}, ${mins(L.min)}</button>${learned(L.id) ? labRetry(L) : ''}${from ? `<button class="btn alt" data-act="story:${from}">${tr('Вернуться к тикету', 'Back to the ticket')}</button>` : ''}</div>`;
+  if (L.id === 'ansible') {
+    const run = Workshop.sandbox();
+    $('.rd').insertAdjacentHTML('afterbegin', `<details class="labFree"><summary>${tr('Свободный запуск Ansible','Ansible playground')}</summary>
+      <p>${tr('Отдельная учебная сеть. Измени description в шаблоне. Попробуй FROM-{{ inventory_hostname }}-TO-{{ peer }}. Сначала посмотри разницу, затем убери --check и повтори запуск. Для одного узла добавь --limit R2.', 'Separate simulated network. Edit description in the template. Try FROM-{{ inventory_hostname }}-TO-{{ peer }}. Preview the diff, remove --check and repeat. Add --limit R2 to target one device.')}</p>
+      <label>links.yml<textarea rows="11" id="yaml" spellcheck="false" autocapitalize="off" autocorrect="off">${esc(Workshop.files.play[2])}</textarea></label>
+      <label>${tr('Команда','Command')}<textarea id="launch" rows="3" spellcheck="false" autocapitalize="off" autocorrect="off">ansible-playbook -i hosts.ini links.yml --check --diff</textarea></label>
+      <button class="btn" id="deploy">${tr('Запустить','Run')}</button><pre class="fx" aria-live="polite" id="recap" hidden></pre></details>`);
+    $('#deploy').onclick = () => {
+      const out = $('#recap'); out.hidden = false;
+      try { out.textContent = run($('#yaml').value,$('#launch').value); }
+      catch (e) { out.textContent = e.message; }
+      out.scrollIntoView({block:'nearest'});
+    };
+  }
 }
 function drawGuide() {
   const { cl, i, t } = closed(view.slice(2)), g = GD[t.id], L = LS.find(l => l.id === g.les), more = i + 1 < cl.tasks.length && cdoc(cl.id).k === i + 1;
@@ -923,28 +949,63 @@ function plan() {
 }
 /* практика: шаг показан над консолью. T.i номер шага, T.ok пройден, T.pick выбранный ответ, T.typed введённые строки */
 const norm = s => s.trim().toLowerCase().replace(/^do /, '').replace(/\s+/g, ' '), abbr = (l, c) => { const a = norm(l).split(' '), b = norm(c).split(' '); return a.length === b.length && a.every((w, i) => b[i].startsWith(w)); }, conf = () => /\(.+\)#/.test(cli().prompt());
+function workshopStep(s) {
+  const box = $('#les'), [name, start] = Workshop.files[s.work], answer = Workshop.solution(T,s.work), shell = name === 'Terminal';
+  const drafts = T.drafts ||= {}, header = box.querySelector('.lh');
+  box.replaceChildren(header);
+  const output = T.ok ? `<pre class="result">${esc(T.result)}</pre><p>${md(s.ok)}</p><button class="btn" data-act="lnext">${tr('Дальше','Next')}</button>` : '';
+  const saved = ['inventory','debug','play'].filter(k => T.controller?.[k]).map(k => `<details><summary>${Workshop.files[k][0]}</summary><pre>${esc(T.controller[k])}</pre></details>`).join('');
+  box.insertAdjacentHTML('beforeend', `<div class="sm dim">${tr('Учебный контроллер','Simulated controller')} · ${T.i+1}/${T.L.steps.length}</div>
+    <p class="ld">${md(s.do)}</p>${output || `${shell ? saved : ''}
+    <label for="job">${esc(name)}</label>
+    <textarea id="job" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" rows="${shell ? 2 : Math.min(10,start.split('\n').length+1)}">${esc(drafts[s.work] ?? (T.challenge ? '' : start))}</textarea>
+    <div class="row"><button class="btn" id="execute">${shell ? tr('Запустить','Run') : /ini|yml/.test(name) ? tr('Сохранить','Save') : /json/.test(name) ? tr('Проверить','Validate') : tr('Отправить','Send')}</button>
+    <button class="btn alt" id="hint">${tr('Пример','Example')}</button></div>
+    <p id="jobErr" role="alert"></p><pre hidden id="solution">${esc(answer)}</pre>`}`);
+  box.scrollTop = 0;
+  if (T.ok) return;
+  const field = $('#job');
+  field.oninput = () => { drafts[s.work] = field.value; $('#jobErr').textContent = ''; };
+  field.onkeydown = e => {
+    e.stopPropagation();
+    if (e.key === 'Enter' && (shell || e.metaKey || e.ctrlKey)) { e.preventDefault(); $('#execute').click(); }
+  };
+  field.onpaste = e => e.stopPropagation();
+  $('#execute').onclick = () => runJob(s, field.value);
+  $('#hint').onclick = () => { T.assisted.add(T.i); const pre = $('#solution'); pre.hidden = !pre.hidden; if (!pre.hidden) pre.scrollIntoView({block:'nearest'}); };
+}
+function runJob(s, value) {
+  try {
+    T.result = Workshop.execute(T,s.work,value);
+    if (s.test && !T.net.test({f:s.test})) throw Error(tr('Проверь IP и описание на Gi0/1. Восстанови исходный адрес и повтори запуск.', 'Check the Gi0/1 address and label. Restore the original address and retry.'));
+  }
+  catch (e) { const err = $('#jobErr'); err.textContent = e.message; $('#solution').textContent = Workshop.solution(T,s.work); err.scrollIntoView({block:'nearest'}); return; }
+  pass();
+}
 function drawLes() {
   const L = T.L, s = L.steps[T.i], n = L.steps.length, last = T.i === n - 1;
   $('#les').innerHTML = `<div class="lh"><button class="sq" data-act="leave" aria-label="${tr('Назад', 'Back')}">${ic('back')}</button><span class="bar"><i style="width:${(T.i + (T.ok ? 1 : 0)) / n * 100}%"></i></span>${T.ok ? '' : `<button class="sm dim" data-act="lshow">${tr('Сделай за меня', 'Do it for me')}</button>`}</div>
   ${T.ok ? `<p class="lo">${T.early ? tr('У тебя вывод другой: похоже, эту часть ты уже починил. До ремонта было так. ', 'Your output differs: it looks like you have already fixed this part. Before the fix it was like this. ') : ''}${md(s.q ? s.q[0][1] : s.ok)}</p><button class="btn" data-act="lnext">${last ? tr('Закончить урок', 'Finish the lesson') : tr('Дальше', 'Next')}</button>` : `<p class="ld">${md(s.do)}</p>${s.c && (s.hide || T.challenge) && !T.peek ? `<button class="btn alt" data-act="lpeek">${tr('Показать команды', 'Show the commands')}${(k => k ? tr(`, введено ${k} из ${s.c.split('\n').length}`, `, ${k} of ${s.c.split('\n').length} entered`) : '')(s.c.split('\n').filter(l => T.typed.some(x => abbr(x, l))).length)}</button>` : s.c ? `<pre class="fx">${s.c.split('\n').map(l => `<span class="${T.typed.some(x => abbr(x, l)) ? 'y' : ''}">${esc(l)}</span>`).join('')}</pre>` : ''}${s.q ? `<div class="lq">${T.qo.map(i => `<button data-act="lq:${i}" ${i && T.pick === i ? 'class="no"' : ''}>${esc(P(s.q[i][0]))}</button>`).join('')}</div>${T.pick ? `<p class="lo">${md(s.q[T.pick][1])}</p>` : ''}` : ''}${s.ev === 'check' ? `<button class="btn" data-act="check">${tr('Проверить', 'Check')}</button>` : ''}`}`;
+  $('#les').classList.toggle('workshop', !!s.work);
+  if (s.work) return workshopStep(s);
   { const e = $('#les pre'), q = e && [...e.children].find(x => !x.classList.contains('y')); if (q) e.scrollTop = q.offsetTop - e.offsetTop - 34; } /* длинный список команд прокручен к следующей строке */
   if (!$('#con').hidden) toEnd();
 }
 function step() {
   const s = T.L.steps[T.i]; T.ok = 0; T.pick = 0; T.early = 0; T.peek = 0; T.typed = []; T.qo = s.q ? shuf(s.q.map((_, i) => i)) : null;
   if (s.dev && (T.dev !== s.dev || !wide() && T.tab !== 'con')) { T.dev = s.dev; setLine(''); T.hi = 0; tab('con'); drawCon(); }
-  kbUi(s.c ? 0 : 1); drawLes(); if (s.ev === 'map' && (wide() || T.tab === 'map')) pass(); else lesState();
+  kbUi(s.c && !s.work ? 0 : 1); drawLes(); if (s.ev === 'map' && (wide() || T.tab === 'map')) pass(); else lesState();
 }
 function pass() { if (T.ok) return; T.ok = 1; kbUi(1); drawLes(); }
 function lnext() { if (++T.i < T.L.steps.length) step(); else lesDone(); }
 const lesEv = e => { if (T?.L && !T.ok && T.L.steps[T.i].ev === e && $('#les')?.innerHTML) pass(); };
-function lesState() { if (!T?.L || T.ok) return; const s = T.L.steps[T.i]; if (s.saved ? T.net.d[s.saved].saved === new Sim.Cli(T.net, s.saved).text() : s.test && T.net.test(typeof s.test === 'function' ? { f: s.test } : { c: s.test }) && !(/\nend$/.test(s.c || '') && conf())) pass(); }
+function lesState() { if (!T?.L || T.ok) return; const s = T.L.steps[T.i]; if (s.work) return; if (s.saved ? T.net.d[s.saved].saved === new Sim.Cli(T.net, s.saved).text() : s.test && T.net.test(typeof s.test === 'function' ? { f: s.test } : { c: s.test }) && !(/\nend$/.test(s.c || '') && conf())) pass(); }
 function lesCmd(l, o) { const s = T.L.steps[T.i]; if (T.ok) return; if (T.dev === s.dev) { T.typed.push(l); const same = s.c && abbr(l, s.c);
     /* верная команда, а поломки уже нет: шаг засчитан, объяснение с оговоркой */
     if (s.out && !/% ?(Invalid|Incomplete|Ambiguous)/.test(o)) { if (new RegExp(s.out, 'i').test(o) && (!s.cmd || same)) return pass(); if (same && !s.strict && !T.challenge) { T.early = 1; return pass(); } } } lesState(); if (!T.ok) drawLes(); }
 function lshow() {
   T.assisted.add(T.i);
-  const s = T.L.steps[T.i], n = T.i; if (s.q) { T.pick = 0; return pass(); } if (s.ev === 'map') return tab('map'); if (s.ev === 'check') return check(); if (s.ev) return ACT.dev(s.ev.slice(4));
+  const s = T.L.steps[T.i], n = T.i; if (s.work) return runJob(s, Workshop.solution(T,s.work)); if (s.q) { T.pick = 0; return pass(); } if (s.ev === 'map') return tab('map'); if (s.ev === 'check') return check(); if (s.ev) return ACT.dev(s.ev.slice(4));
   if (T.dev !== s.dev || T.tab !== 'con') { T.dev = s.dev; tab('con'); drawCon(); } if (s.pc) { const p = T.net.d[s.dev].pc; delete p.dhcp; Object.assign(p, T.cl.net.dev[s.dev].pc, s.pc); T.net.touch(); T.net.S; log('sys', tr('Настройки адаптера применены.', 'Adapter settings applied.')); return lesState(); }
   if (conf() && /^(show|ping|configure)/.test(s.c)) { setLine('end'); enter(); } for (const l of s.c.split('\n')) if (T.i === n && !T.ok) { setLine(l); enter(); }
   if (T.i !== n || T.ok) return;
