@@ -885,7 +885,7 @@ const ACT = {
 /* ---- уроки, план поиска, разборы (lessons.js) ---- */
 const LS = window.LESSONS, GD = window.GUIDE, P = p => Array.isArray(p) ? tr(p[0], p[1]) : p;
 const md = s => esc(P(s)).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
-const lessonTopic = { start: 'ios', addr: 'ip', gw: 'route', vlan: 'vlan', order: 'route', gre: 'vpn', ipsec: 'vpn', greipsec: 'vpn', vpnfix: 'vpn', lacp: 'ec', portsec: 'l2sec', hsrp: 'fhrp', trunk99: 'trunk', dot1q: 'vlan', svi: 'vlan', prefix: 'route', floating: 'route', snoopDai: 'l2sec', sshLocal: 'ssh', wiredAuth: 'aaa', aaaRadius: 'aaa', vlsm: 'ip', svcMonitor: 'ntp', svcBackup: 'backup', svcQueue: 'qos', svcPublish: 'nat', wires: 'port', air: 'radio', automation: 'api', ansible: 'auto', netconf: 'api', restconf: 'api', yang: 'api' };
+const lessonTopic = { start: 'ios', addr: 'ip', gw: 'route', vlan: 'vlan', order: 'route', gre: 'vpn', ipsec: 'vpn', greipsec: 'vpn', vpnfix: 'vpn', lacp: 'ec', portsec: 'l2sec', hsrp: 'fhrp', trunk99: 'trunk', dot1q: 'vlan', svi: 'vlan', prefix: 'route', floating: 'route', snoopDai: 'l2sec', sshLocal: 'ssh', wiredAuth: 'aaa', aaaRadius: 'aaa', vlsm: 'ip', svcMonitor: 'ntp', svcBackup: 'backup', svcQueue: 'qos', svcPublish: 'nat', wires: 'port', air: 'radio', automation: 'api', ansible: 'auto', netconf: 'api', restconf: 'api', yang: 'api', discovery: 'stp', returnPath: 'route', areas: 'ospf', ebgp: 'bgp', pythonJson: 'api', dockerReport: 'auto', gitReview: 'auto' };
 const bestLab = L => Math.min(L.steps.length, +doc('les')?.best?.[L.id] || 0);
 const labRetry = L => `<button class="btn alt" data-act="retryLab:${L.id}">${tr('Повторить по памяти', 'Try from memory')}</button>`;
 const learned = id => doc('les')?.m?.[id];
@@ -902,7 +902,7 @@ const readOf = L => {
       const [name,,body] = Workshop.files[key];
       html += `<h3>${name}</h3><pre class="fx">${esc(body)}</pre><a class="btn alt" download="${name}" href="data:text/plain;charset=utf-8,${encodeURIComponent(body+'\n')}">${tr('Скачать','Download')} ${name}</a>`;
     }
-    if (L.samples && (i === 3 || i === 5)) html += '<pre class="fx">'+esc(i === 3 ? L.offline : L.commands)+'</pre>';
+    if (L.id === 'ansible' && (i === 3 || i === 5)) html += '<pre class="fx">'+esc(i === 3 ? L.offline : L.commands)+'</pre>';
     return html;
   });
   o.splice(L.read[0][2] ? 1 : 0, 0, L.example ? '<pre class="fx">' + esc(L.example) + '</pre>' : figOf(L));
@@ -919,6 +919,23 @@ function drawLearn() {
 function drawLesson() {
   const L = LS.find(l => l.id === view.slice(2));
   app.innerHTML = top(P(L.t), from ? 'story:' + from : 'learn') + `<div class="wrap rd"><p class="dim">${esc(P(L.sub))}</p>${readOf(L)}<button class="btn" data-act="lrun:${L.id}">${tr('К практике', 'Start the practice')}, ${mins(L.min)}</button>${learned(L.id) ? labRetry(L) : ''}${from ? `<button class="btn alt" data-act="story:${from}">${tr('Вернуться к тикету', 'Back to the ticket')}</button>` : ''}</div>`;
+  if (L.id === 'dockerReport') {
+    const run = Workshop.docker();
+    const cmds = ['docker build -t link-check:1 .','docker image ls','docker run --name link-report link-check:1','docker ps','docker ps -a','docker logs link-report','docker rm link-report'];
+    $('.rd').insertAdjacentHTML('afterbegin', `<details class="labFree"><summary>${tr('Свободная практика Docker','Docker playground')}</summary>
+      <p>${tr('Симулятор с готовыми Dockerfile и report.py. Выбери команду, затем запусти. После сборки измени down на up у Gi0/1. Сравни запуски до и после пересборки. Для нового контейнера выбери новое имя.', 'Simulation with a fixed Dockerfile and report.py. Select a command and run it. After building, change Gi0/1 from down to up. Compare runs before and after rebuilding. Give the new container a fresh name.')}</p>
+      <label>ports.json<textarea id="portsData" rows="8" spellcheck="false" autocapitalize="off" autocorrect="off">${esc(Workshop.files.ports[2])}</textarea></label>
+      <div class="row">${cmds.map((c,i)=>`<button class="btn alt" data-docker="${i}">${c.split(' ').slice(1,c.startsWith('docker ps')?3:2).join(' ')}</button>`).join('')}</div>
+      <label>${tr('Команда','Command')}<textarea id="dockerCmd" rows="2" autocorrect="off" spellcheck="false" autocapitalize="off">${cmds[0]}</textarea></label>
+      <button id="dockerRun" class="btn">${tr('Запустить','Run')}</button><pre class="fx" id="dockerOut" hidden aria-live="polite"></pre></details>`);
+    for (const b of document.querySelectorAll('[data-docker]')) b.onclick = () => { $('#dockerCmd').value = cmds[b.dataset.docker]; };
+    $('#dockerRun').onclick = () => {
+      const out = $('#dockerOut'); out.hidden = false;
+      try { out.textContent = run($('#dockerCmd').value,$('#portsData').value); }
+      catch(e) { out.textContent = e.message; }
+      out.scrollIntoView({block:'nearest'});
+    };
+  }
   if (L.id === 'ansible') {
     const run = Workshop.sandbox();
     $('.rd').insertAdjacentHTML('afterbegin', `<details class="labFree"><summary>${tr('Свободный запуск Ansible','Ansible playground')}</summary>
@@ -959,7 +976,7 @@ function workshopStep(s) {
     <p class="ld">${md(s.do)}</p>${output || `${shell ? saved : ''}
     <label for="job">${esc(name)}</label>
     <textarea id="job" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" rows="${shell ? 2 : Math.min(10,start.split('\n').length+1)}">${esc(drafts[s.work] ?? (T.challenge ? '' : start))}</textarea>
-    <div class="row"><button class="btn" id="execute">${shell ? tr('Запустить','Run') : /ini|yml/.test(name) ? tr('Сохранить','Save') : /json/.test(name) ? tr('Проверить','Validate') : tr('Отправить','Send')}</button>
+    <div class="row"><button class="btn" id="execute">${shell ? tr('Запустить','Run') : /ini|yml|\.py$|Dockerfile/.test(name) ? tr('Сохранить','Save') : /json/.test(name) ? tr('Проверить','Validate') : tr('Отправить','Send')}</button>
     <button class="btn alt" id="hint">${tr('Пример','Example')}</button></div>
     <p id="jobErr" role="alert"></p><pre hidden id="solution">${esc(answer)}</pre>`}`);
   box.scrollTop = 0;

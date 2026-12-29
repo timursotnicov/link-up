@@ -38,7 +38,7 @@ if (!headers.includes('Content-Length: ' + Buffer.byteLength(payload)) || !JSON.
 const label = new RegExp(rest.steps.find(s => s.c === 'show interfaces description').out);
 if (label.test('Gi0/1 up up OFFICE-A WRONG')) B('restconf', 'лишний текст в описании');
 cl.tasks.forEach((t, k) => { const g = GUIDE[t.id]; if (!g) return B(t.id, 'нет разбора'); if (!LESSONS.some(l => l.id === g.les)) B(t.id, 'урок', g.les); const n = S.make(cl, k); S.fault(n, t.apply); S.mark(n); for (const p of g.plan) if (p.c) run(n, p.dev, p.c, t.id + ' план'); for (const h of g.how) if (h[2]) run(n, h[1], h[2], t.id + ' разбор'); if (t.fix.KASSA) { Object.assign(n.d.KASSA.pc, t.fix.KASSA); n.touch(); } for (const x of S.checks(cl, k)) if (!n.test(x)) B(t.id, 'по разбору не чинится:', x.n); });
-console.log('ошибок:', bad); process.exitCode = bad ? 1 : 0;
+
 
 
 // Exercise the controller against live IOS changes, not just the reference replay.
@@ -63,3 +63,37 @@ console.log('ошибок:', bad); process.exitCode = bad ? 1 : 0;
   assert.throws(() => execute('patch'), /412/);
   assert.match(execute('read'),/"r9"[\s\S]*OFFICE-A/);
 }
+
+{
+  const assert = require('node:assert/strict');
+  const docker = Workshop.docker(), build = 'docker build -t check:1 .';
+  const run = name => 'docker run --name '+name+' check:1';
+  assert.throws(()=>docker(run('first')));
+  docker(build);
+  assert.equal(docker(run('first')),'Gi0/1');
+  assert.throws(()=>docker(run('first')));
+  const fixed = Workshop.files.ports[2].replace('"down"','"up"');
+  assert.equal(docker(run('old'),fixed),'Gi0/1');
+  docker(build,fixed);
+  assert.doesNotMatch(docker(run('fresh')), /Gi0/);
+  assert.equal(docker('docker logs first'),'Gi0/1');
+  docker(build,fixed.replace('true','"false"'));
+  assert.match(docker(run('badtype')), /ValueError/);
+  assert.match(docker('docker ps -a'),/Exited \(1\) +badtype/);
+  docker(build,'{');
+  assert.match(docker(run('broken')), /JSONDecodeError/);
+  assert.match(docker('docker ps -a'),/Exited \(1\) +broken/);
+  assert.doesNotMatch(docker('docker ps'), /broken/);
+  docker('docker rm broken');
+  assert.throws(()=>docker('docker logs broken'));
+}
+
+for (const step of LESSONS.find(l => l.id === 'ebgp').steps.filter(s => s.test)) {
+  const net = S.make(LABS.find(l => l.id === 'sites'),0);
+  const extra = 'network 10.12.0.0 mask 255.255.255.252';
+  run(net,step.dev,step.c.replace('\nend','\n'+extra+'\nend'),'eBGP');
+  if (net.test({f:step.test})) B('eBGP',step.dev,'объявлен стык');
+  run(net,step.dev,step.c.replace('\nend','\nno '+extra+'\nend'),'eBGP');
+  if (!net.test({f:step.test})) B('eBGP',step.dev,'не принято исправление');
+}
+console.log('ошибок:', bad); process.exitCode = bad ? 1 : 0;

@@ -297,3 +297,5 @@ body,#sheet,#cap,#wlc{padding-left:var(--sl);padding-right:var(--sr)}
 .labFree textarea{display:block;width:100%;font:16px/1.45 var(--mono);background:#061d20;color:#d5efe6;border-radius:8px;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
 .labFree pre[hidden]{display:none}
 #jobErr{white-space:pre-wrap}
+.labFree .row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.labFree .row .btn{padding:6px;font:14px var(--mono);min-height:44px}
