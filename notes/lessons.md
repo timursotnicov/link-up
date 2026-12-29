@@ -48,7 +48,9 @@
 - [PATCH](https://www.rfc-editor.org/rfc/rfc5789), [terraform plan](https://developer.hashicorp.com/terraform/cli/commands/plan), [режим проверки Ansible](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_checkmode.html).
 
 ## Автоматизация сети
-После вводного урока добавлены четыре практикума, всего в игре 41 урок. В поле example хранятся фрагменты данных и запросов. Игра показывает их как текст. Для настройки и проверки используется IOS в сети sites. Внешние службы не вызываются.
+После вводного урока добавлены четыре практикума, всего в игре 41 урок. После lessons.js загружается automation.js. В пяти уроках 20 шагов work с редактором, проверкой и ответом учебного контроллера. Он поддерживает ограниченный набор шаблонов, без внешних вызовов. Задания меняют конфигурацию сети sites, а show и ping проверяют её. Для повторного воспроизведения шага используется эквивалент IOS в c.
+- На странице Ansible можно скачать hosts.ini, preview.yml и links.yml. В свободном запуске меняются description, переменные peer и inventory_hostname, --limit, --check и --diff. Сеть свободного запуска отделена от прогресса урока.
+- Для прогона пяти уроков на двух языках запускай ONLY_LABS=automation,yang,ansible,netconf,restconf npm run test:ui -- lessons. Добавь WEBKIT=1 для проверки в WebKit.
 - yang. Снимок интерфейса, конфигурация и фактическое состояние. [RFC 8343](https://www.rfc-editor.org/rfc/rfc8343#section-4), [RFC 7951](https://www.rfc-editor.org/rfc/rfc7951#section-5.4).
 - ansible. Переменные, выбор узла, check, diff и повторное применение. [ios_interfaces](https://docs.ansible.com/ansible/latest/collections/cisco/ios/ios_interfaces_module.html).
 - netconf. Возможности сервера, блокировка, проверка candidate и commit. [RFC 6241](https://www.rfc-editor.org/rfc/rfc6241#section-8.3).

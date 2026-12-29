@@ -1,5 +1,5 @@
 /* node check-lessons.js: у каждого текста есть перевод, шаги уроков проходятся своими командами, команды планов и разборов консоль понимает */
-require('./engine.js'); require('./cli.js'); require('./clients/coffee.js'); require('./lessons.js');
+require('./engine.js'); require('./cli.js'); require('./clients/coffee.js'); require('./lessons.js'); require('./automation.js');
 const S = NetSim, cl = CLIENTS[0]; let bad = 0; const B = (...a) => { bad++; console.log(...a); };
 const walk = (o, p) => { if (typeof o === 'string') { if (/[а-яё]/i.test(o) && !/\|0$/.test(p)) B(p, 'кириллица'); if (/—|–/.test(o)) B(p, 'тире', o.slice(0, 50)); return; } if (Array.isArray(o) && /[а-яё]/i.test(o[0]) && typeof o[0] === 'string' && (typeof o[1] !== 'string' || !o[1])) B(p, 'нет перевода'); if (o && typeof o === 'object') for (const k in o) walk(o[k], p + '|' + (o[k]?.id || k)); };
 walk(LESSONS, 'уроки'); walk(GUIDE, 'разборы');
@@ -40,3 +40,26 @@ if (label.test('Gi0/1 up up OFFICE-A WRONG')) B('restconf', 'лишний тек
 cl.tasks.forEach((t, k) => { const g = GUIDE[t.id]; if (!g) return B(t.id, 'нет разбора'); if (!LESSONS.some(l => l.id === g.les)) B(t.id, 'урок', g.les); const n = S.make(cl, k); S.fault(n, t.apply); S.mark(n); for (const p of g.plan) if (p.c) run(n, p.dev, p.c, t.id + ' план'); for (const h of g.how) if (h[2]) run(n, h[1], h[2], t.id + ' разбор'); if (t.fix.KASSA) { Object.assign(n.d.KASSA.pc, t.fix.KASSA); n.touch(); } for (const x of S.checks(cl, k)) if (!n.test(x)) B(t.id, 'по разбору не чинится:', x.n); });
 console.log('ошибок:', bad); process.exitCode = bad ? 1 : 0;
 
+
+// Exercise the controller against live IOS changes, not just the reference replay.
+{
+  const assert = require('node:assert/strict');
+  const T = {net:S.make(LABS.find(l => l.id === 'sites'),0)};
+  const execute = (key, input=Workshop.files[key][2]) => Workshop.execute(T,key,input);
+  const change = value => run(T.net,'R2','configure terminal\ninterface GigabitEthernet0/1\ndescription '+value+'\nend','workshop');
+  execute('inventory');
+  execute('play',Workshop.files.play[2].replace('Label office links','Office').replace('{{ peer }}','{{peer}}'));
+  assert.match(execute('preview'),/changed=1/);
+  assert.match(execute('first'),/changed=1/);
+  assert.match(execute('fleet'),/R1 .*changed=0[\s\S]*R2 .*changed=1/);
+  change('MANUAL');
+  assert.throws(() => execute('again'), /changed=1/);
+  assert.doesNotMatch(execute('again'),/changed=1/);
+  assert.match(execute('get'),/"r7"/);
+  change('NEW');
+  assert.throws(() => execute('patch'), /412[\s\S]*NEW/);
+  assert.match(execute('read'),/"r8"[\s\S]*NEW/);
+  assert.match(execute('patch',Workshop.solution(T,'patch')),/204/);
+  assert.throws(() => execute('patch'), /412/);
+  assert.match(execute('read'),/"r9"[\s\S]*OFFICE-A/);
+}
