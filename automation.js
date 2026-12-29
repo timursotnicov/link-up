@@ -389,15 +389,17 @@ G.Workshop.docker = () => {
       return m[1]+' · build '+build;
     }
     if (cmd === 'docker image ls') return ['IMAGE   BUILD', ...Array.from(images,([name,v])=>name+'   '+v.revision)].join('\n');
-    if ((m = /^docker run (--rm )?--name ([\w.-]+) (\S+)$/.exec(cmd))) {
-      const [,remove,name,tag] = m, image = images.get(tag);
+    const ephemeral = cmd === mountRun || cmd === 'docker run --rm link-check:1';
+    if (ephemeral || (m = /^docker run (--rm )?--name ([\w.-]+) (\S+)$/.exec(cmd))) {
+      const [,remove,name,tag] = ephemeral ? [null,true,null,'link-check:1'] : m, image = images.get(tag);
       if (!image) bad('Нет локального образа '+tag+'. Сначала docker build.', 'No local image '+tag+'. Build it first.');
       if (containers.has(name)) bad('Имя занято. Проверь docker ps -a и выбери другое имя или удали старый контейнер.', 'Name in use. Check docker ps -a and pick another name or remove the old container.');
       let output, code = 0;
       try {
-        const data = JSON.parse(image.input);
+        const inputFile = cmd === mountRun ? latest : image.input;
+        const data = JSON.parse(inputFile);
         if (!Array.isArray(data?.interfaces) || data.interfaces.some(p => !p || typeof p.name !== 'string' || typeof p.enabled !== 'boolean' || typeof p.oper !== 'string')) bad('ValueError: проверь поля name, enabled и oper.', 'ValueError: Check name, enabled and oper.');
-        output = reportOf(image.input);
+        output = reportOf(inputFile);
       } catch(e) { output = e instanceof SyntaxError ? 'JSONDecodeError' : e.message; code = 1; }
       if (!remove) containers.set(name,{tag,output,code});
       return output || (G.LANG==='ru'?'Нет вывода':'No output');
@@ -433,5 +435,61 @@ devLesson('dockerReport',['Docker · Отчёт в контейнере','Docker
   exercise('logs','docker logs link-report','docker logs ','Прочитай журнал по имени контейнера link-report.','Read logs by container name link-report.','Вывод сохранился после остановки. В нём указан Gi0/1.','Output survived the stop. It identifies Gi0/1.',(s,cmd)=>containerStep(s)(cmd,sample,s.dockerfile)),
   exercise('remove','docker rm link-report','docker rm ','Удали только остановленный учебный контейнер link-report.','Remove just the stopped lab container link-report.','Образ link-check:1 остался. Из него можно создать новый экземпляр.','Image link-check:1 remains available for a new instance.',(s,cmd)=>containerStep(s)(cmd,sample,s.dockerfile))
 ],['Различай образ, контейнер и результат проверки сети.','Distinguish an image, a container and the network result.'],['Docker · Dockerfile','https://docs.docker.com/reference/dockerfile/']);
+
+// Both files are served from the same loopback-only lab directory.
+const pageOne = JSON.stringify({items:[{name:'R1'},{name:'R2'}],next:2},null,2);
+const pageTwo = JSON.stringify({items:[{name:'SW1'}],next:null},null,2);
+const client = `import requests
+
+page = 1
+seen = set()
+while page is not None:
+    if type(page) is not int or page < 1 or page in seen:
+        raise ValueError("Invalid page number")
+    seen.add(page)
+    url = f"http://127.0.0.1:8765/{page}.json"
+    response = requests.get(url, timeout=5)
+    response.raise_for_status()
+    data = response.json()
+    for device in data["items"]:
+        print(device["name"])
+    page = data["next"]`;
+file('one','1.json',pageOne);
+file('two','2.json',pageTwo);
+file('fetchPages','inventory.py',client);
+devLesson('pagination',['Python · Все страницы API','Python · API pagination'],['Почему HTTP 200 не гарантирует полный список','Why HTTP 200 can leave devices out'],[
+  ['**Инцидент**. В отчёте есть R1 и R2, но исчез SW1. Сервер делит инвентарь на страницы. В нашем учебном API items содержит записи, а next указывает номер следующей страницы. Только null означает конец. У другого API вместо номера может быть ссылка или курсор.', '**Incident**. R1 and R2 appear in the report but SW1 is missing. In this lab API, items holds records and next gives the next page number. Only null marks the end. Other APIs may return a link or cursor.'],
+  ['**Запрос**. requests.get отправляет GET. timeout=5 ограничивает ожидание соединения и паузы чтения. Это не общий срок на весь цикл. raise_for_status() обнаружит ошибку HTTP до разбора JSON. response.json() превращает объект в словарь, а null в None. Множество seen помогает заметить повтор страницы.', '**Request**. requests.get sends GET. timeout=5 limits connection and read waits, not total loop duration. raise_for_status() catches HTTP errors before JSON parsing. response.json() maps an object to a dictionary and null to None. The seen set detects repeated pages.'],
+  ['**Локальный стенд**. Сохрани три файла в пустую папку. В первом терминале из этой папки запусти python3 -m http.server 8765 --bind 127.0.0.1. Во втором используй виртуальную среду Python 3, установи python3 -m pip install requests и запусти python3 inventory.py. Останови сервер через Ctrl+C. В игре оба терминала имитируются.', '**Local lab**. Save all three files in an empty directory. From there run python3 -m http.server 8765 --bind 127.0.0.1 in terminal one. In terminal two use a Python 3 virtual environment, run python3 -m pip install requests and python3 inventory.py. Stop the server with Ctrl+C. Both terminals are simulated in game.']
+],['one','two','fetchPages'],[
+  exercise('servePages','python3 -m http.server 8765 --bind 127.0.0.1','python3 -m http.server ','В первом терминале задай порт 8765 и --bind 127.0.0.1.','In terminal one use port 8765 and --bind 127.0.0.1.','Сервер доступен в пределах компьютера. Дальше используй второй терминал.','The server listens on loopback. Continue in terminal two.',s=>{s.pages=[null,pageOne,pageTwo];return 'Serving HTTP on 127.0.0.1 port 8765';}),
+  exercise('page1','curl -i http://127.0.0.1:8765/1.json','curl -i http://127.0.0.1:8765/','Запроси 1.json. Флаг -i покажет заголовки вместе с телом.','Request 1.json. The -i option includes headers.','Статус 200 относится к одной странице. next равен 2, продолжай.','Status 200 covers this page only. Follow next to page 2.',s=>'HTTP/1.0 200 OK\nContent-Type: application/json\n\n'+s.pages[1]),
+  exercise('page2','curl -i http://127.0.0.1:8765/2.json','curl -i http://127.0.0.1:8765/','Используй значение next для выбора второго файла.','Use next to select the second file.','Нашёлся SW1. Значение null завершает обход.','SW1 is here. The null value ends the traversal.',s=>'HTTP/1.0 200 OK\nContent-Type: application/json\n\n'+s.pages[2]),
+  exercise('fetchPages',client,client.replace('timeout=5','timeout=___').replace('raise_for_status','___').replace('data["next"]','data["___"]'),'Добавь таймаут 5, метод raise_for_status и ключ next в конце цикла.','Fill in timeout 5, method raise_for_status and the next key at the end of the loop.','Номер страницы обновляется после обработки всех записей.','Advance the page after processing all records.',savedFile('fetchPages')),
+  exercise('runPages','python3 inventory.py','python3 ','Запусти inventory.py и сравни вывод с обеими страницами.','Run inventory.py and compare with both pages.','Три устройства получены за два запроса. Если next повторится, скрипт остановится с ValueError.','Two requests returned three devices. Repeating next would trigger ValueError.',s=>{
+    const names=[],seen=new Set();
+    for(let page=1;page!==null;) {
+      if(!s.pages[page] || seen.has(page)) throw Error('Invalid page number');
+      seen.add(page);
+      const data=JSON.parse(s.pages[page]); names.push(...data.items.map(x=>x.name)); page=data.next;
+    }
+    return names.join('\n');
+  })
+],['Сверяй статус, формат данных и признак последней страницы.','Check status, data shape and the end-of-pages signal.'],['Requests · Quickstart','https://requests.readthedocs.io/en/stable/user/quickstart/']);
+
+const latest = sample.replace('"Gi0/1"','"Gi0/7"');
+file('latest','latest.json',latest);
+const mountRun = 'docker run --rm --mount type=bind,src="$PWD/latest.json",dst=/lab/ports.json,readonly link-check:1';
+devLesson('dockerMount',['Docker · Данные без пересборки','Docker · Fresh data without rebuilding'],['Сравни COPY и bind mount','Compare COPY with a bind mount'],[
+  ['**Симптом**. В порту Gi0/7 теперь авария, а старый отчёт упорно показывает Gi0/1. Причина в COPY. В образе лежит снимок ports.json на момент сборки. Новый файл latest.json можно подключить только для одного запуска.', '**Symptom**. Gi0/7 now has a fault, but the report still shows Gi0/1. COPY placed a snapshot of ports.json in the image at build time. Mount latest.json for just one run.'],
+  ['**Путь файла**. src указывает файл на компьютере Docker Engine. В Bash и zsh $PWD обозначает текущую папку. dst задаёт абсолютный путь в контейнере. В Dockerfile рабочая папка /lab, поэтому скрипт открывает /lab/ports.json. readonly запрещает контейнеру изменять подключённый файл.', '**Paths**. src names the file on the Docker Engine host. In Bash and zsh $PWD is the working directory. dst is absolute inside the container. WORKDIR is /lab, so the script reads /lab/ports.json. readonly prevents container writes to the mounted file.'],
+  ['**Для повторения**. Используй локальный Docker Engine или Docker Desktop и Bash или zsh. Сохрани четыре файла в отдельной папке. --rm удаляет контейнер после выхода, образ остаётся. В этой модели подключается только учебный latest.json.', '**Try it locally**. Use a local Docker Engine or Docker Desktop and Bash or zsh. Save all four files in one directory. --rm removes the container on exit and keeps the image. This simulation mounts only the lab file latest.json.']
+],['dockerfile','report','ports','latest'],[
+  exercise('mountBuild','docker build -t link-check:1 .','docker build ','Собери образ с тегом link-check:1 из текущей папки.','Build link-check:1 from the current directory.','В COPY есть ports.json. Проверь исходный отчёт.','COPY includes ports.json. Establish a baseline.',(s,cmd)=>containerStep(s)(cmd)),
+  exercise('baselineRun','docker run --rm link-check:1','docker run --rm ','Запусти link-check:1 без подключения файлов.','Run link-check:1 without mounts.','Встроенный снимок сообщает об аварии Gi0/1.','The bundled snapshot reports Gi0/1.',(s,cmd)=>containerStep(s)(cmd)),
+  exercise('mountRead','cat latest.json','cat ','Прочитай latest.json на компьютере. Найди включённый порт с oper равным down.','Read latest.json on the host. Find the enabled port whose oper value is down.','Новый снимок указывает на Gi0/7. Используем его без новой сборки.','The updated snapshot points to Gi0/7. Use it without rebuilding.',()=>latest),
+  exercise('mountOnce',mountRun,mountRun.replace('/lab/ports.json','___').replace('readonly','___'),'Укажи dst=/lab/ports.json и добавь readonly после запятой.','Set dst=/lab/ports.json and add readonly after the comma.','Появился Gi0/7. Файл временно перекрыл исходный путь.','Gi0/7 appeared. The mount temporarily hid the original file.',(s,cmd)=>containerStep(s)(cmd)),
+  exercise('withoutMount','docker run --rm link-check:1','docker run ','Повтори запуск с --rm без --mount. Проверь, какой снимок остался в образе.','Run with --rm again without --mount. Which snapshot remains in the image?','Gi0/1 вернулся. Изменился источник данных только одного запуска.','Gi0/1 is back. Only one run used a different data source.',(s,cmd)=>containerStep(s)(cmd))
+],['Разделяй код и входные данные. Подключай только нужный файл и ограничивай права записи.','Separate code from inputs. Mount only the required file and restrict writes.'],['Docker · Bind mounts','https://docs.docker.com/engine/storage/bind-mounts/']);
 
 })(typeof window === 'undefined' ? globalThis : window);
