@@ -70,3 +70,14 @@
 1. CCNA. Выбор корневого моста при равных приоритетах, отдельная диагностика IPv6 ND и SLAAC, проверка SSID и аутентификации клиента.
 2. ENCOR. Выбор пути BGP между двумя соседями, проверка VRF, SPAN и IP SLA с отказом основного канала.
 3. Автоматизация. Запрос через Python requests, пагинация, обработка HTTP 429, тесты API с подменой ответов, монтирование входных данных в Docker только для чтения.
+
+## 29.12.2026 · Диагностика и автоматизация
+
+Всего 54 урока. В шести новых практикумах 42 шага на русском и английском.
+
+- traceMac · по ARP, таблицам MAC и CDP до порта на втором коммутаторе. [Cisco Catalyst](https://www.cisco.com/c/en/us/support/docs/lan-switching/spanning-tree-protocol-stp-8021d/221722-troubleshoot-mac-flaps-loop-on-cisco-cat.pdf#page=4)
+- slaac · IPv6 в сети с IPv4, RA, SLAAC и проверка соседей. [Cisco IPv6](https://www.cisco.com/c/en/us/td/docs/ios/ipv6/configuration/guide/ipv6-xe-16-book-cat8000/m_ip6-addrg-bsc-con.html), [RFC 4862](https://www.rfc-editor.org/rfc/rfc4862)
+- vrrpTie · действующий Master при равном приоритете и переход роли при изменении приоритета. [Cisco VRRP](https://www.cisco.com/c/en/us/td/docs/routers/ios-xe/network-services/network-services/m_fhrp-vrrpv3-xe.html), [RFC 9568 §6.4](https://www.rfc-editor.org/rfc/rfc9568#section-6.4)
+- slaTrack · [Cisco IP SLA](https://www.cisco.com/c/en/us/td/docs/routers/ios-xe/ip-addressing/ip-addressing/m_sla_icmp_echo.html), потеря Echo при работающем интерфейсе и возврат основного маршрута. Модель пересчитывает состояние сразу.
+- pagination · [Requests](https://requests.readthedocs.io/en/stable/user/quickstart/) и два локальных JSON-файла. Номера страниц и null определены этим учебным API.
+- dockerMount · [Docker bind mounts](https://docs.docker.com/engine/storage/bind-mounts/), сравнение трёх запусков. В мастерской команды и код проверяются по шаблонам, Python и Docker моделируются.

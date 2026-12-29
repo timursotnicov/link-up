@@ -66,6 +66,20 @@ cl.tasks.forEach((t, k) => { const g = GUIDE[t.id]; if (!g) return B(t.id, 'не
 
 {
   const assert = require('node:assert/strict');
+  const run = Workshop.docker();
+  const command = key => Workshop.files[key][2];
+  assert.throws(() => run(command('mountOnce')));
+  run(command('mountBuild'));
+  assert.equal(run(command('baselineRun')), 'Gi0/1');
+  assert.equal(run(command('mountOnce')), 'Gi0/7');
+  assert.equal(run(command('withoutMount')), 'Gi0/1');
+  assert.doesNotMatch(run('docker ps -a'), /Exited/);
+  run(command('mountBuild'), '{');
+  assert.match(run(command('withoutMount')), /JSONDecodeError/);
+  assert.equal(run(command('mountOnce')), 'Gi0/7');
+}
+{
+  const assert = require('node:assert/strict');
   const docker = Workshop.docker(), build = 'docker build -t check:1 .';
   const run = name => 'docker run --name '+name+' check:1';
   assert.throws(()=>docker(run('first')));
@@ -86,6 +100,22 @@ cl.tasks.forEach((t, k) => { const g = GUIDE[t.id]; if (!g) return B(t.id, 'не
   assert.doesNotMatch(docker('docker ps'), /broken/);
   docker('docker rm broken');
   assert.throws(()=>docker('docker logs broken'));
+}
+
+// Verify alternative solutions and reject configurations that hide the lesson's failure mode.
+for (const [id, index, before, after, expected] of [
+  ['vrrpTie', 1, 'vrrp 10 ip', 'vrrp 10 priority 95\nvrrp 10 ip', false],
+  ['vrrpTie', 3, 'vrrp 10 priority 100', 'no vrrp 10 priority 110', true],
+  ['slaTrack', 5, 'access-list 101 deny', 'access-list 101 deny ip any any\naccess-list 101 deny', false]
+]) {
+  const lesson = LESSONS.find(l => l.id === id);
+  const net = S.make(LABS.find(l => l.id === lesson.lab), lesson.k);
+  S.fault(net, lesson.apply); S.mark(net);
+  for (const s of lesson.steps.slice(0,index)) if (s.c) run(net,s.dev,s.c,id);
+  const step = lesson.steps[index];
+  if (!step.c.includes(before)) B(id,'шаг изменился',before);
+  run(net,step.dev,step.c.replace(before,after),id);
+  if (!!net.test({f:step.test}) !== expected) B(id,'ошибка проверки',after);
 }
 
 for (const step of LESSONS.find(l => l.id === 'ebgp').steps.filter(s => s.test)) {

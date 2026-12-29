@@ -619,6 +619,82 @@ const bgpLab = practice('ebgp','sites',['ENCOR · Прямое соседств�
     see('R1','show ip route bgp','B +10\\.2\\.0\\.0/24 .*via 10\\.12\\.0\\.2',['Проверь установку маршрута в таблицу R1.','Verify installation in the R1 routing table.'],['Префикс доступен через R2. Проверим передачу данных с ПК.','The prefix points to R2. Now test data forwarding from a PC.']),...officePings()],
   ['Проверяй отдельно IP-доступность, состояние сессии, префиксы, таблицу маршрутов и трафик.','Verify IP reachability, session state, prefixes, route installation and traffic separately.']);
 
+const traceMacLab = practice('traceMac','floor',['CCNA · От IP до розетки','CCNA · From IP to wall jack'],['Найди порт устройства 10.1.1.20','Trace 10.1.1.20 to an access port'],
+  ['Известен только IP принтера. В этой сети его роль играет PC2. Для соседа в своей подсети ПК узнаёт MAC через ARP. Коммутатор запоминает исходный MAC кадра вместе с VLAN и входным портом. Проследи адрес до конечного порта, прежде чем менять настройки.', 'You only know a printer’s IP. PC2 plays the printer here. A PC uses ARP to resolve a local neighbor. A switch learns the source MAC, VLAN and ingress port from arriving frames. Trace the address to an edge port before making changes.'],
+  trunks,[
+    verifyPC('10.1.1.20'),
+    see('PC1','arp -a','10\\.1\\.1\\.20 +3c-52-82-ec-dd-01',['Прочитай строку 10.1.1.20. Убери дефисы и разбей 12 цифр на три группы по четыре для IOS.','Read the row for 10.1.1.20. Remove the hyphens and split the 12 digits into three groups of four for IOS.'],['Ищи 3c52.82ec.dd01 именно в VLAN 10.','Look for 3c52.82ec.dd01 in VLAN 10.']),
+    see('SW1','show mac address-table','10 +3c52\\.82ec\\.dd01 +DYNAMIC +Gi0/1',['Найди MAC на первом коммутаторе.','Find the MAC on the first switch.'],['Gi0/1 ведёт к другому коммутатору. Отключение этого порта затронет и другие устройства.','Gi0/1 leads to another switch. Shutting it could affect other devices.']),
+    see('SW1','show cdp neighbors','SW2 +Gi0/1',['Определи соседа за Gi0/1.','Identify the neighbor on Gi0/1.'],['Продолжи на SW2 с тем же MAC.','Continue on SW2 with the same MAC.']),
+    see('SW2','show mac address-table','10 +3c52\\.82ec\\.dd01 +DYNAMIC +Fa0/1',['Найди конечный порт в VLAN 10.','Find the edge port in VLAN 10.'],['Fa0/1 подключён к PC2. В рабочей сети проверь, нет ли за портом телефона или ещё одного свитча.','Fa0/1 connects to PC2. In production check for a phone or another switch behind it.']),
+    decide('Если цель за маршрутизатором, чей MAC обычно узнает ПК через ARP для отправки пакета?','For a routed destination, which MAC does the PC normally resolve to send the packet?','Default gateway','Remote PC','Кадр адресован ближайшему шлюзу.','The frame targets the local gateway.','ARP-запрос остаётся в локальном сегменте.','ARP stays on the local segment.')
+  ],['Сначала проверь подсеть. Затем проследи MAC по таблицам одной VLAN до порта доступа.','Check the subnet first. Then trace the MAC through the same VLAN to the access port.']);
+const slaacLab = practice('slaac','sites',['CCNA · IPv6 без DHCPv6','CCNA · IPv6 without DHCPv6'],['Пройди путь от RA до таблицы соседей','Follow router advertisements to the neighbor cache'],
+  ['У ПК уже есть локальный адрес fe80::. Маршрутизатор в Router Advertisement сообщает префикс с флагом автономной настройки. ПК строит собственный адрес и проверяет его уникальность. Ненулевой Router Lifetime позволяет использовать отправителя RA как шлюз.','The PC already has a link-local address. A Router Advertisement supplies a prefix with the autonomous flag. The host builds an address and checks for duplicates. A nonzero router lifetime allows the sender to serve as a default router.'],
+  ['PC1 подключён к Gi0/0 на R1. IPv4 оставь как есть.','PC1 connects to R1 Gi0/0. Leave IPv4 in place.'],[
+    see('PC1','ipconfig','IPv4 Address.*10\\.1\\.0\\.10',['Запомни IPv4 до настройки второго протокола.','Record the IPv4 address before enabling the second protocol.'],['После настройки сравни оба стека. В этой модели ipconfig выводит IPv6 после активации IPv6 в сети.','Compare both stacks later. In this model ipconfig shows IPv6 once the network uses IPv6.']),
+    set('R1','ipv6 unicast-routing\ninterface Gi0/0\nipv6 address 2001:db8:1::1/64',n=>n.d.R1.g.includes('ipv6 unicast-routing') && linesOn('R1','interface GigabitEthernet0/0','ipv6 address 2001:DB8:1::1/64')(n),
+      ['Включи маршрутизацию IPv6 и назначь Gi0/0 адрес 2001:db8:1::1/64.','Enable IPv6 routing and assign 2001:db8:1::1/64 to Gi0/0.'],['Проверь, что интерфейс отправляет RA.','Verify that the interface sends RAs.']),
+    see('R1','show ipv6 interface Gi0/0','ND router advertisements are sent[\\s\\S]*stateless autoconfig',['Найди строки ND и режим адресации.','Find the ND lines and addressing mode.'],['Stateless autoconfig означает, что хост сам формирует адрес.','Stateless autoconfiguration lets the host construct its address.']),
+    see('PC1','ipconfig','2001:db8:1:[\\s\\S]*Default Gateway.*fe80:',['Сравни начало нового адреса и адрес шлюза.','Compare the new prefix with the gateway address.'],['Шлюз fe80:: корректен. Он доступен на том же канале.','A link-local gateway is valid on this link.']),
+    see('PC1','ping -6 2001:db8:1::1','Reply from 2001:db8:1::1',['Проверь IPv6 на Gi0/0.','Test IPv6 to Gi0/0.'],['Проверен локальный канал. До удалённого офиса пакет ещё не ходил.','This tests the local link only.']),
+    see('PC1','netsh interface ipv6 show neighbors','2001:db8:1::1 +[0-9a-f-]+',['Найди аппаратный адрес роутера в кэше соседей.','Find the router hardware address in the neighbor cache.'],['Stale означает, что доступность давно не подтверждали. Запись ещё пригодна для отправки.','Stale means reachability needs reconfirmation. The entry is still usable.'])
+  ],['В IPv6 за поиск соседей отвечает NDP. Сверь RA, префикс, шлюз и кэш соседей.','IPv6 uses NDP. Check the RA, prefix, gateway and neighbor cache.']);
+const vrrpSet = (d,p) => {
+  const ip='vrrp 10 ip 10.1.0.254', pr='vrrp 10 priority '+p;
+  return set(d,'interface Gi0/0\n'+(p===110 || !p ? ip+(p?'\n':''):'')+(p?pr:''),
+    n => {
+      n.S;
+      const ready = (dev,priority) => n.vrrp.some(h => h.dev===dev && h.g==='10' &&
+        h.f===n.iface(dev,'GigabitEthernet0/0') && h.ip==='10.1.0.254' && h.pr===priority && h.pre && h.st!=='Init');
+      return ready(d,p ?? 100) && (p===110 || (d==='R2' ? ready('R1',110) : ready('R2',100)));
+    },
+    p===110 || !p ? ['Настрой виртуальный адрес 10.1.0.254 в группе 10 на '+d+(p?' с приоритетом 110.':' с приоритетом по умолчанию.'),'Set group 10 virtual IP 10.1.0.254 on '+d+(p?' with priority 110.':' with default priority.')]:
+    ['Установи приоритет R1 равным '+p+'.','Set R1 priority to '+p+'.'],
+    ['Прежде чем делать вывод, проверь обе роли.','Check the roles before drawing a conclusion.']);
+};
+const vrrpView = (d,role,ip,why,en) => see(d,'show vrrp brief',role+' +10\\.1\\.0\\.'+ip+' +10\\.1\\.0\\.254',['Сверь State и Master addr на '+d+'.','Check State and Master addr on '+d+'.'],[why,en]);
+const vrrpLab = practice('vrrpTie','gateways',['ENCOR · Смена шлюза VRRP','ENCOR · VRRP takeover'],['Что произойдёт при равенстве приоритетов','What happens when priorities tie'],
+  ['PC1 использует виртуальный шлюз. Физические адреса R1 и R2 заканчиваются на .1 и .2. В этой группе включено вытеснение. Backup с более высоким приоритетом может занять роль Master. При равенстве уже работающий Master остаётся на месте.','PC1 uses a virtual gateway. R1 and R2 end in .1 and .2. Preemption is enabled. A higher-priority Backup can take over. With equal priorities an existing Master stays in charge.'],
+  ['Оба роутера подключены к одной VLAN через Gi0/0.','Both routers connect to the same VLAN on Gi0/0.'],[
+    vrrpSet('R1',110),vrrpSet('R2'),
+    vrrpView('R2','Backup',1,'R2 имеет приоритет 100. Сейчас отвечает R1.','R2 has priority 100. R1 is in charge.'),
+    vrrpSet('R1',100),
+    decide('У R2 выше IP, а приоритеты равны. Кто продолжит отвечать?','R2 has a higher IP but equal priority. Who stays in charge?','R1','R2','Backup принимает объявление равного приоритета.','The Backup accepts an equal-priority advertisement.','Больший IP разрешает конфликт двух Master с равным приоритетом.','The higher IP resolves a conflict between equal-priority Masters.'),
+    vrrpView('R1','Master',1,'Равенства недостаточно для смены роли.','A tie does not trigger takeover.'),
+    vrrpSet('R1',90),
+    vrrpView('R2','Master',2,'Теперь у R2 приоритет выше. На оборудовании дождись сходимости.','R2 now has higher priority. Allow time for convergence on hardware.'),
+    verifyPC('10.1.0.254')
+  ],['Проверь приоритет, вытеснение и фактического Master. Пинг виртуального IP сам не определяет владельца роли.','Verify priority, preemption and the actual Master. Pinging the virtual IP alone cannot identify it.']);
+const trackedRoutes = ['ip route 10.2.0.0 255.255.255.0 10.12.0.2 track 1','ip route 10.2.0.0 255.255.255.0 10.23.0.2 200'];
+const pathView = backup => see('R1','show ip route 10.2.0.10','distance '+(backup?200:1)+',[\\s\\S]*10\\.'+(backup?23:12)+'\\.0\\.2',
+  ['Найди выбранный next hop и дистанцию.','Find the selected next hop and distance.'],
+  backup?['Маршрут с AD 200 занял место отключённого основного.','The AD 200 route replaced the withdrawn primary.']:['Активен основной маршрут через 10.12.0.2.','The primary route via 10.12.0.2 is active.']);
+const trackLab = practice('slaTrack','dualwan',['ENCOR · IP SLA и Track','ENCOR · IP SLA and tracking'],['Резерв при работающем интерфейсе','Fail over while the interface stays up'],
+  ['Интерфейс может быть up/up, хотя проверочный пакет не получает ответа. IP SLA отправляет ICMP Echo. Объект track связывает результат с маршрутом. Когда track становится Down, маршрут исключается из таблицы и выигрывает запасной с AD 200. В этом опыте намеренно блокируем только пробу.','An interface can stay up/up while probes fail. IP SLA sends ICMP Echo. A tracking object ties reachability to a route. When tracking goes down, that route is withdrawn and the AD 200 backup wins. This experiment blocks only the probe.'],
+  ['На R1 Gi0/1 ведёт к 10.12.0.2, Gi0/2 к 10.23.0.2. Изучаем выбор пути на R1.','R1 reaches 10.12.0.2 over Gi0/1 and 10.23.0.2 over Gi0/2. Study R1 route selection.'],[
+    uplink(),
+    set('R1','ip sla 1\nicmp-echo 10.12.0.2 source-interface Gi0/1\nfrequency 10\nexit\nip sla schedule 1 life forever start-time now',n=>linesOn('R1','ip sla 1','icmp-echo 10.12.0.2 source-interface GigabitEthernet0/1','frequency 10')(n)&&n.text('R1').includes('ip sla schedule 1 life forever start-time now'),
+      ['Настрой пробу 1 каждые 10 секунд с Gi0/1 до 10.12.0.2 и запусти её без ограничения срока.','Configure probe 1 every ten seconds from Gi0/1 to 10.12.0.2 and schedule it indefinitely.'],['Создание операции и запуск по расписанию выполняются отдельно.','Defining and scheduling the operation are separate steps.']),
+    see('R1','show ip sla statistics','return code: OK',['Проверь результат пробы.','Read the probe result.'],['Ответ получен. Теперь свяжи результат с маршрутом.','The probe received a reply. Tie its result to the route.']),
+    set('R1',['track 1 ip sla 1 reachability','exit',...trackedRoutes].join('\n'),n=>['track 1 ip sla 1 reachability',...trackedRoutes].every(l=>n.text('R1').split('\n').includes(l)),
+      ['Привяжи основной маршрут к track 1. На резервном задай AD 200.','Attach track 1 to the primary route. Give the backup AD 200.'],['Оба маршрута есть в конфигурации. Проверь таблицу.','Both routes are configured. Check the routing table.']),
+    pathView(false),
+    set('R2','access-list 101 deny icmp host 10.12.0.1 host 10.12.0.2 echo\naccess-list 101 permit ip any any\ninterface Gi0/1\nip access-group 101 in',n=>{
+      const rules = n.sec('R2','ip access-list extended 101')?.l.map(l=>l.replace(/^\d+ /,''));
+      return linesOn('R2','interface GigabitEthernet0/1','ip access-group 101 in')(n) &&
+        rules?.[0]==='deny icmp host 10.12.0.1 host 10.12.0.2 echo' &&
+        rules[1]==='permit ip any any' && !n.slaOk('R1',1);
+    },
+      ['В учебной сети заблокируй только Echo от R1 к адресу стыка. Разреши остальной трафик.','In the lab drop only Echo requests from R1 to the transit address. Permit other traffic.'],['На оборудовании дождись следующей пробы и таймаута. Игра пересчитывает состояние сразу.','On hardware wait for the next probe and timeout. The game recalculates immediately.']),
+    see('R1','show ip interface brief','GigabitEthernet0/1 .*up +up',['Проверь физический стык.','Check the physical link.'],['Линия остаётся up/up.','The line is still up/up.']),
+    see('R1','show track','Reachability is Down',['Проверь объект 1.','Check object 1.'],['Потеря пробы может означать фильтрацию ICMP. Она не доказывает отказ всех сервисов.','A missing probe can mean ICMP filtering. It does not prove every service failed.']),
+    pathView(true),
+    set('R2','interface Gi0/1\nno ip access-group 101 in\nexit\nno access-list 101',n=>!n.sec('R2','ip access-list extended 101')&&!n.text('R2').includes('ip access-group 101 in')&&n.slaOk('R1',1),
+      ['Сними тестовый фильтр с порта и удали список 101.','Detach the test filter and remove list 101.'],['Проба снова проходит. Проверь возврат основного пути.','The probe succeeds again. Check recovery of the primary route.']),
+    pathView(false)
+  ],['Отличай состояние интерфейса от результата пробы. Выбирай цель, которая отражает нужный сервис.','Distinguish link status from probe status. Pick a target relevant to your service.']);
+
 G.LESSONS = [
   { id: 'start', min: 2, t: ['Как устроена игра', 'How the game works'], sub: ['Одна поломка от звонка до сохранения', 'One fault, from the call to the save'], k: 1, apply: { SW1: 'interface Fa0/2\n shutdown' },
     read: [
@@ -962,7 +1038,7 @@ G.LESSONS = [
       see('LAP1', 'ipconfig', '10\\.0\\.20\\.', ['Проверь адрес ноутбука.', 'Check the laptop address.'], ['Адрес из 10.0.20.0/24 подтверждает выбор клиентской сети.', 'An address in 10.0.20.0/24 confirms the client network.']),
       verifyPC('10.0.20.1', 'LAP1')
     ], ['Policy Tag связывает WLAN с Policy Profile. Проверяй назначение тега на конкретной точке.', 'A policy tag maps a WLAN to a policy profile. Verify the tag assigned to the specific AP.']),
-  ...routingPractice, ...securityPractice, addressingLab, ...servicesPractice, wireLab, airLab, discoverLab, returnLab, areaLab, bgpLab, autoLab, ...apiLabs,
+  ...routingPractice, ...securityPractice, addressingLab, ...servicesPractice, wireLab, airLab, discoverLab, returnLab, areaLab, bgpLab, traceMacLab, slaacLab, vrrpLab, trackLab, autoLab, ...apiLabs,
 ];
 
 /* По тикетам: les урок к теме, plan до ремонта (без ответа), lost лишний шаг после потери настроек, how/why/not/real разбор после */
