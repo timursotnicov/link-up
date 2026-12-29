@@ -5,6 +5,19 @@ await shot(p, 't0'); await cyr('дом'); if (await p.locator('.first button').c
 const ids = process.env.ONLY_LABS?.split(',') || await p.evaluate(() => LESSONS.map(l => l.id));
 for (const how of process.env.HOW ? [process.env.HOW] : ['type', 'show']) for (const id of ids) {
   await p.evaluate(() => location.hash = 'learn'); await p.waitForSelector(`[data-act="lgo:${id}"]`); await p.click(`[data-act="lgo:${id}"]`); await p.waitForSelector('[data-act^=lrun]'); await cyr(id);
+  if (id === 'dockerReport' && how === 'type') {
+    await p.click('.labFree summary');
+    const exec = async i => {
+      await p.click('[data-docker="'+i+'"]');
+      await p.click('#dockerRun');
+      return p.textContent('#dockerOut');
+    };
+    if (!(await exec(0)).includes('link-check:1')) bad('docker build');
+    if (!(await exec(2)).includes('Gi0/1')) bad('docker run');
+    if (!(await exec(4)).includes('Exited (0)')) bad('docker ps -a');
+    if (!(await exec(5)).includes('Gi0/1')) bad('docker logs');
+    await p.click('.labFree summary');
+  }
   if (id === 'ansible' && how === 'type') {
     await p.click('.labFree summary');
     const yaml = (await p.inputValue('#yaml')).replace('TO-', 'FROM-{{ inventory_hostname }}-TO-');

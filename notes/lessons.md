@@ -55,3 +55,18 @@
 - ansible. Переменные, выбор узла, check, diff и повторное применение. [ios_interfaces](https://docs.ansible.com/ansible/latest/collections/cisco/ios/ios_interfaces_module.html).
 - netconf. Возможности сервера, блокировка, проверка candidate и commit. [RFC 6241](https://www.rfc-editor.org/rfc/rfc6241#section-8.3).
 - restconf. Ключ в пути, обычный PATCH, If-Match, 412 и 204. [RFC 8040](https://www.rfc-editor.org/rfc/rfc8040#section-4.6).
+
+## Экзаменационная практика
+
+Теперь 48 уроков. Семь новых практикумов содержат 48 шагов на русском и английском. Это выборка тем, а не полный курс или копия экзамена.
+
+- [CCNA 200-301 v1.1](https://learningcontent.cisco.com/documents/marketing/exam-topics/200-301-CCNA-v1.1.pdf). discovery сопоставляет CDP, LLDP и состояние STP. returnPath показывает таймаут до появления обратного маршрута. [Руководство Cisco по CDP и LLDP](https://www.cisco.com/c/en/us/td/docs/switches/lan/c9000/lyr2-fwd/cdp-lldp-mac-udld/cdp-lldp-mac-udld-configuration-guide.pdf).
+- [ENCOR 350-401 v1.2](https://learningcontent.cisco.com/documents/marketing/exam-topics/350-401-ENCORE-v1.2.pdf). areas связывает две LAN через area 0. ebgp проверяет прямое соседство, число принятых префиксов и маршрут. [BGP в IOS XE](https://www.cisco.com/c/en/us/td/docs/routers/ios-xe/ip-routing/b-ip-routing/m_irg-basic-net-0.html).
+- [CCNA Automation 200-901](https://learningcontent.cisco.com/documents/marketing/exam-topics/200-901-CCNAAUTO_v.1.1.pdf). pythonJson, gitReview и dockerReport используют один снимок и отчёт. В игре пошаговый режим принимает команды по шаблону. В самостоятельной практике Docker можно изменить JSON, собрать образ, запустить именованный контейнер, проверить статус и журнал. Нет доступа к хосту, реестру и настоящему Docker Engine. [Dockerfile](https://docs.docker.com/reference/dockerfile/).
+- Прогон семи уроков на обоих языках — ONLY_LABS=discovery,returnPath,areas,ebgp,pythonJson,gitReview,dockerReport npm run test:ui -- lessons. Для WebKit добавь WEBKIT=1.
+
+Кандидаты на следующие уроки по результатам сверки с программами Cisco
+
+1. CCNA. Выбор корневого моста при равных приоритетах, отдельная диагностика IPv6 ND и SLAAC, проверка SSID и аутентификации клиента.
+2. ENCOR. Выбор пути BGP между двумя соседями, проверка VRF, SPAN и IP SLA с отказом основного канала.
+3. Автоматизация. Запрос через Python requests, пагинация, обработка HTTP 429, тесты API с подменой ответов, монтирование входных данных в Docker только для чтения.

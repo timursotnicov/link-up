@@ -562,6 +562,63 @@ const apiLabs = [
     ], ['Сверь ключ, версию ресурса и новое значение, затем проверь трафик.', 'Verify the key, resource version and new value, then test traffic.'])
 ];
 
+/* Exam labs. Each starts from a clean copy of an existing topology. */
+const offices = ['R1 и R2 соединены через Gi0/1 в 10.12.0.0/30. За ними сети 10.1.0.0/24 и 10.2.0.0/24.', 'R1 and R2 share 10.12.0.0/30 on Gi0/1. Their LANs are 10.1.0.0/24 and 10.2.0.0/24.'];
+const uplink = () => see('R1','ping 10.12.0.2','Success rate is (80|100)', ['Проверь адрес соседа до настройки маршрутов.', 'Reach the neighbor before changing routes.'], ['Стык исправен. Этот тест ещё не затронул сети ПК.', 'The interconnect works. Neither PC network has been tested yet.']);
+const officePings = () => [verifyPC('10.2.0.10'), verifyPC('10.1.0.10','PC2')];
+const discover = i => set('SW'+i,'lldp run',n => /^lldp run$/m.test(n.text('SW'+i)),
+  ['Включи LLDP глобально на SW'+i+'.','Enable LLDP globally on SW'+i+'.'],
+  i === 1 ? ['Передача объявлений на SW1 включена. Нужен ещё сосед, который их отправляет.', 'SW1 can send advertisements. It also needs a neighbor that sends them.'] : ['Теперь оба устройства могут обмениваться объявлениями. На оборудовании дай им время.', 'Both devices can now exchange advertisements. Allow time on hardware.']);
+const discoverLab = practice('discovery','floor',['CCNA · Соседи CDP и LLDP','CCNA · CDP and LLDP neighbors'],['Найди оба конца кабеля','Trace both ends of a cable'],
+  ['Тебе передали стойку без подписей. CDP у Cisco и стандартный LLDP сообщают о соседях на канальном уровне. IP на портах не нужен. В таблице Device ID указывает соседа, Local Intf показывает твой порт, Port ID принадлежит соседу.', 'The rack has no labels. Cisco CDP and standard LLDP discover direct neighbors at Layer 2 without IP addresses on the ports. Device ID names the neighbor, Local Intf is your port and Port ID is the far end.'],
+  trunks, [
+    see('SW1','show cdp neighbors','SW2 +Gi0/1.*Gi0/1[\\s\\S]*SW2 +Gi0/2.*Gi0/2',['Найди SW2 и выпиши пары портов.','Find SW2 and trace the port pairs.'],['Две строки SW2 соответствуют двум кабелям. Holdtime показывает, сколько ещё действительна запись.','Two rows for SW2 represent two links. Holdtime shows how long each entry remains valid.']),
+    decide('Какой столбец описывает разъём на SW2 при просмотре с SW1?','From SW1, which column identifies the socket on SW2?','Port ID','Local Intrfce','Это порт отправителя объявления.','It belongs to the advertising device.','Local относится к SW1.','Local refers to SW1.'),
+    discover(1),discover(2),
+    see('SW1','show lldp neighbors','SW2 +Gi0/1[\\s\\S]*SW2 +Gi0/2',['Сопоставь результат LLDP с CDP.','Match LLDP to CDP.'],['Оба протокола видят два кабеля. По этой таблице нельзя выбрать путь пользовательского трафика.','Both protocols see two cables. This table cannot tell you which path forwards user traffic.']),
+    see('SW2',tree,'BLK',['Проверь, какой порт SW2 заблокировал STP в VLAN 10.','Find the port blocked by STP on SW2 for VLAN 10.'],['BLK останавливает пересылку кадров этой VLAN. Физическая связь есть.','BLK prevents forwarding for this VLAN. The physical link is still present.']),
+    verifyPC('10.1.1.20')
+  ],['Сверь соседа и порты, затем проверь STP для конкретной VLAN и связь между ПК.','Match neighbors and ports, then check per-VLAN STP and connectivity between hosts.']);
+const staticPath = i => {
+  const j = 3-i, route = 'ip route 10.'+j+'.0.0 255.255.255.0 10.12.0.'+j;
+  return set('R'+i,route,n => n.text('R'+i).split('\n').includes(route),
+    ['На R'+i+' направь сеть 10.'+j+'.0.0/24 через адрес R'+j+' на стыке.','On R'+i+' route 10.'+j+'.0.0/24 via R'+j+' on the shared link.'],
+    i===1 ? ['Теперь запрос дойдёт до второго офиса. Проверь ответ отдельно.','Requests can reach the second office. Check the reply separately.'] : ['Теперь R2 знает путь к источнику запроса.','R2 now has a path to the source.'],i===2);
+};
+const returnLab = practice('returnPath','sites',['CCNA · Обратный маршрут','CCNA · Return routing'],['Почему сосед отвечает, а ПК молчит','Why the neighbor replies but the PC does not'],
+  ['Команда ip route принимает сеть назначения, маску и следующий узел. Для /24 маска 255.255.255.0. Выбирай IP соседнего роутера на общей линии. Ответ на ping идёт отдельным пакетом с другим адресом назначения.','ip route takes a destination network, mask and next hop. For /24 use 255.255.255.0. Choose the neighbor address on the shared link. An echo reply is a separate packet with a different destination.'],
+  offices,[uplink(),staticPath(1),
+    see('R1','show ip route static','S +10\\.2\\.0\\.0/24 .*via 10\\.12\\.0\\.2',['Убедись, что маршрут установлен.','Verify route installation.'],['S означает статический маршрут. Следующий узел находится в общей /30.','S marks a static route. The next hop is in the shared /30.']),
+    see('PC1','ping 10.2.0.10','Received = 0',['Проверь связь до настройки R2. Здесь ожидаем таймаут.','Test before configuring R2. Expect a timeout here.'],['Таймаут не показывает, потерян запрос или ответ. Проверь маршрут на R2 к PC1.','A timeout cannot distinguish a lost request from a lost reply. Check R2’s route to PC1.']),
+    see('R2','show ip route','^(?![\\s\\S]*10\\.1\\.0\\.0/24)[\\s\\S]*Gateway of last resort is not set',['Найди путь к адресу PC1.','Look up PC1’s address.'],['Нет маршрута к отправителю. Нужна сеть 10.1.0.0/24 через R1.','No route to the sender. Reach 10.1.0.0/24 via R1.']),
+    staticPath(2),...officePings()
+  ],['Проверяй путь туда и обратно. Запускай тест с адреса реального клиента.','Check both directions. Test from the actual client address.']);
+function peerStep(i,bgp) {
+  const j=3-i, d='R'+i, head=bgp?'router bgp 6500'+i:'router ospf 1';
+  const lines=bgp?['neighbor 10.12.0.'+j+' remote-as 6500'+j,'network 10.'+i+'.0.0 mask 255.255.255.0']:
+    ['network 10.12.0.0 0.0.0.3 area 0','network 10.'+i+'.0.0 0.0.0.255 area '+i,'passive-interface GigabitEthernet0/0'];
+  const configured = linesOn(d,head,...lines);
+  const meetsGoal = n => configured(n) && (!bgp || n.sec(d,head).l.every(l => !/^(network |redistribute |aggregate-address )/.test(l) || l === lines[1]));
+  return set(d,[head,...lines].join('\n'),meetsGoal,
+    bgp?['На '+d+' укажи свою AS 6500'+i+', соседа 10.12.0.'+j+' в AS 6500'+j+' и объяви только свою LAN /24.','On '+d+' use local AS 6500'+i+', peer 10.12.0.'+j+' in AS 6500'+j+' and originate only the local /24 LAN.']:
+      ['На '+d+' включи OSPF 1. Общий стык в area 0, LAN в area '+i+'. Сделай Gi0/0 пассивным.','On '+d+' enable OSPF 1. Use area 0 on the transit link and area '+i+' on the LAN. Make Gi0/0 passive.'],
+    bgp?['remote-as содержит номер другой стороны. network требует точного совпадения префикса с маршрутом в таблице.','remote-as identifies the far side. network requires an exact prefix match in the routing table.']:
+      ['На LAN не отправляем Hello, но подсеть объявляем. Для /30 обратная маска 0.0.0.3.','The LAN sends no Hellos but its prefix is advertised. A /30 uses wildcard 0.0.0.3.'], i===2);
+}
+const areaLab = practice('areas','sites',['ENCOR · OSPF между зонами','ENCOR · Interarea OSPF'],['Соедини area 1 и area 2 через backbone','Connect areas 1 and 2 across the backbone'],
+  ['Оба пограничных роутера подключены к area 0. Команда network выбирает интерфейсы по адресу и обратной маске. Нули требуют совпадения битов. На стыке обе стороны должны выбрать одну зону, а номера процессов локальны.','Both area border routers connect to area 0. The network command selects interfaces by address and wildcard. Zero bits must match. The two transit interfaces must agree on area, while process IDs are local.'],
+  offices,[uplink(),peerStep(1,false),peerStep(2,false),
+    see('R1','show ip ospf neighbor','FULL/',['Проверь соседство на общем стыке.','Check the transit adjacency.'],['FULL означает синхронизацию баз в общей зоне. Теперь проверь удалённую сеть.','FULL indicates synchronized databases in the shared area. Check the remote prefix next.']),
+    see('R1','show ip route ospf','O IA +10\\.2\\.0\\.0/24 .*via 10\\.12\\.0\\.2',['Найди LAN второго офиса.','Find the second office LAN.'],['IA означает маршрут из другой зоны. В скобках указаны административная дистанция и стоимость.','IA means interarea. Brackets show administrative distance and cost.']),
+    ...officePings()],['Проверь зону стыка, пассивные интерфейсы, соседство FULL и маршрут O IA.','Check transit area, passive interfaces, FULL adjacency and the O IA route.']);
+const bgpLab = practice('ebgp','sites',['ENCOR · Прямое соседство eBGP','ENCOR · Direct eBGP peering'],['Обменяйся префиксами между двумя AS','Exchange prefixes between two ASes'],
+  ['В этой лаборатории офисы принадлежат разным автономным системам. BGP устанавливает TCP-сессию на порт 179. Сначала проверь IP соседей. Затем настрой взаимные remote-as и объяви LAN через network с обычной маской. Для реального внешнего обмена заранее согласуй фильтры префиксов.','The offices are in separate autonomous systems. BGP uses TCP port 179. Check peer IPs first. Configure reciprocal remote-as values and advertise the LAN with network and a subnet mask. Agree on prefix filters before real external peering.'],
+  offices,[uplink(),peerStep(1,true),peerStep(2,true),
+    see('R1','show ip bgp summary','10\\.12\\.0\\.2 +4 +65002 .* +1[ \\t]*(?:\\n|$)',['Прочитай последнюю колонку для AS 65002.','Read the last column for AS 65002.'],['Число 1 в State/PfxRcd означает установленную сессию и один полученный префикс.','The number 1 under State/PfxRcd means an established session and one received prefix.']),
+    decide('Как понять число 0 в State/PfxRcd?','What does a numeric zero under State/PfxRcd mean?','Established, 0 prefixes','Idle','Сессия работает. Проверь объявления и фильтры.','The session is up. Check advertisements and filters.','Idle был бы записан словом.','Idle would appear as a word.'),
+    see('R1','show ip route bgp','B +10\\.2\\.0\\.0/24 .*via 10\\.12\\.0\\.2',['Проверь установку маршрута в таблицу R1.','Verify installation in the R1 routing table.'],['Префикс доступен через R2. Проверим передачу данных с ПК.','The prefix points to R2. Now test data forwarding from a PC.']),...officePings()],
+  ['Проверяй отдельно IP-доступность, состояние сессии, префиксы, таблицу маршрутов и трафик.','Verify IP reachability, session state, prefixes, route installation and traffic separately.']);
+
 G.LESSONS = [
   { id: 'start', min: 2, t: ['Как устроена игра', 'How the game works'], sub: ['Одна поломка от звонка до сохранения', 'One fault, from the call to the save'], k: 1, apply: { SW1: 'interface Fa0/2\n shutdown' },
     read: [
@@ -905,7 +962,7 @@ G.LESSONS = [
       see('LAP1', 'ipconfig', '10\\.0\\.20\\.', ['Проверь адрес ноутбука.', 'Check the laptop address.'], ['Адрес из 10.0.20.0/24 подтверждает выбор клиентской сети.', 'An address in 10.0.20.0/24 confirms the client network.']),
       verifyPC('10.0.20.1', 'LAP1')
     ], ['Policy Tag связывает WLAN с Policy Profile. Проверяй назначение тега на конкретной точке.', 'A policy tag maps a WLAN to a policy profile. Verify the tag assigned to the specific AP.']),
-  ...routingPractice, ...securityPractice, addressingLab, ...servicesPractice, wireLab, airLab, autoLab, ...apiLabs,
+  ...routingPractice, ...securityPractice, addressingLab, ...servicesPractice, wireLab, airLab, discoverLab, returnLab, areaLab, bgpLab, autoLab, ...apiLabs,
 ];
 
 /* По тикетам: les урок к теме, plan до ремонта (без ответа), lost лишний шаг после потери настроек, how/why/not/real разбор после */
