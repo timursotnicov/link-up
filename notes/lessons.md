@@ -81,3 +81,27 @@
 - slaTrack · [Cisco IP SLA](https://www.cisco.com/c/en/us/td/docs/routers/ios-xe/ip-addressing/ip-addressing/m_sla_icmp_echo.html), потеря Echo при работающем интерфейсе и возврат основного маршрута. Модель пересчитывает состояние сразу.
 - pagination · [Requests](https://requests.readthedocs.io/en/stable/user/quickstart/) и два локальных JSON-файла. Номера страниц и null определены этим учебным API.
 - dockerMount · [Docker bind mounts](https://docs.docker.com/engine/storage/bind-mounts/), сравнение трёх запусков. В мастерской команды и код проверяются по шаблонам, Python и Docker моделируются.
+
+## 31.12.2026 · Маршрутизация, поиск поломок
+
+Всего 57 уроков. Уроки ospf и hsrp сверены с Cisco, их команды и тексты верны, исправлен симулятор под ними. Базовая статика уже была (returnPath, prefix, floating), поэтому добавлены три урока по образцу vpnfix.
+
+- stfix, сеть depot. Маршрут есть в конфигурации, но не в таблице, маска обратного маршрута, маршрут по умолчанию, выход только через Ethernet. [Next hop в статике](https://www.cisco.com/c/en/us/support/docs/dial-access/floating-static-route/118263-technote-nexthop-00.html), [шлюз по умолчанию](https://www.cisco.com/c/en/us/support/docs/ip/routing-information-protocol-rip/16448-default.html).
+- ospffix, сеть sites. passive, area, таймеры, MTU, забытый network. [Проблемы соседства](https://www.cisco.com/c/en/us/support/docs/ip/open-shortest-path-first-ospf/13699-29.html).
+- hsrpfix, сеть uplinks. Разные группы, track на аплинке, preempt с обеих сторон. [Preempt и track](https://www.cisco.com/c/en/us/support/docs/ip/hot-standby-router-protocol-hsrp/13780-6.html), [равный приоритет и decrement 10](https://www.cisco.com/c/en/us/td/docs/routers/ios/config/17-x/ntw-servs/b-network-services/m_fhp-hsrp-0.html).
+
+Исправлено в симуляторе
+- При разном MTU сторона с большим значением стоит в EXCHANGE, с меньшим в EXSTART, раньше обе были в EXSTART. [Cisco 13684](https://www.cisco.com/c/en/us/support/docs/ip/open-shortest-path-first-ospf/13684-12.html). Подправлены тексты dc-7 и logist-5.
+- `mismatch area ID` пишет только сторона вне area 0, текст как у Cisco. [Cisco 6154](https://www.cisco.com/c/en/us/support/docs/ip/open-shortest-path-first-ospf/6154-19.html).
+- ADJCHG называет причину потери соседа, и её видно в журнале обоих роутеров. HSRP пишет смену роли в консоль и журнал. `show standby` показывает виртуальный MAC, таймеры, приоритет соседа, имя группы и настоящий configured priority.
+- В таблице маршрутов `1 subnets`, как печатает IOS.
+
+Не подтверждено, оставлено как было
+- `show ip route <адрес>`: IOS различает `% Subnet not in table` и `% Network not in table`, игра всегда пишет второе. Строка в скобках про маршрут по умолчанию это подсказка игры, в IOS её нет.
+- `show ip route ospf`: игра считает в заголовке только показанные подсети, настоящий IOS, похоже, все подсети этой сети. Документа с точным примером не нашлось.
+- Как именно IOS пишет причину, когда MTU меняют на уже поднятом соседстве. Игра рвёт его сразу.
+
+Следующие этапы, факты ещё не сверены
+1. Уроки stp, lacp, portsec из волны 4. Практикумы от 28 и 29.12 сверял со ссылками их автор, отдельной проверки не было.
+2. Уроки ipv6 и wlan.
+3. `set pfs` только на одном конце туннеля, предел 20 пакетов у Windows `ping -n` в игре.

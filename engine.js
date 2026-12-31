@@ -826,7 +826,7 @@ class Net {
       let why = ''; const hello = (x, y) => !filt(y.f) || this.pass(y.f.dev, filt(y.f), { src: src(x.f), dst: MC, proto: 'ospf' }), k = x => x.au.slice(0, 3);
       if (a.area !== b.area) why = 'area'; else if (!V6 && (a.f.len !== b.f.len && !(a.pt && b.pt) || !inNet(ip2n(a.f.ip), ip2n(b.f.ip), Math.min(a.f.len, b.f.len)))) why = 'subnet'; else if (a.h !== b.h || a.dd !== b.dd) why = 'timers'; else if (k(a) !== k(b)) why = 'auth'; else if (k(a) === 'tex' && a.au !== b.au || k(a) === 'md5' && (a.ks.length || b.ks.length) && !a.ks.some(k => b.ks.includes(k))) why = 'auth'; else if (rid[ak] === rid[bk]) why = 'rid';
       const iMtu = x => V6 && x.f.mtu6 || (x.f.kind === 'tun' ? x.f.ipmtu : !V6 && x.f.ipmtu || x.f.mtu);
-      let st = why ? '' : !hello(b, a) ? '' : !hello(a, b) ? 'INIT' : iMtu(a) !== iMtu(b) && !(iMtu(a) > iMtu(b) ? b.mi || a.mi && 0 : a.mi) ? 'EXSTART' : 'FULL';
+      let st = why ? '' : !hello(b, a) ? '' : !hello(a, b) ? 'INIT' : iMtu(a) !== iMtu(b) && !(iMtu(a) > iMtu(b) ? b.mi || a.mi && 0 : a.mi) ? iMtu(a) > iMtu(b) ? 'EXCHANGE' : 'EXSTART' : 'FULL'; /* меньший MTU отбрасывает чужие DBD и остаётся в EXSTART, больший их принимает и ждёт в EXCHANGE: Cisco, документ 13684 */
       const edge = { a, b, dev: f.dev, pkey: bk, st, why }; NB[n].push(edge); P[ak].nb.push(edge);
     }
     /* туннель пропускает только в одну сторону: принимающий слышит Hello без своего router-id */
@@ -886,12 +886,12 @@ class Net {
     const ridOf = x => rid[x.f.dev + '|' + x.pid] || rid[x.f.dev];
     const R = this.rt.dr ||= {}, key = x => v + '|' + x.f.dev + '|' + x.f.n, seen = new Set(), live = new Set(), best = L => L.sort((a, b) => b.pri - a.pri || ip2n(ridOf(b)) - ip2n(ridOf(a)))[0];
     for (const n in O) for (const x of O[n]) {
-      if (x.pt || x.f.kind === 'loop' || seen.has(x)) continue; const G = [x]; seen.add(x); if (!x.pas) for (const y of G) for (const e of NB[y.f.dev]) if (e.a === y && !e.b.pt && /^(FULL|EXSTART)$/.test(e.st) && !seen.has(e.b)) { seen.add(e.b); G.push(e.b); }
+      if (x.pt || x.f.kind === 'loop' || seen.has(x)) continue; const G = [x]; seen.add(x); if (!x.pas) for (const y of G) for (const e of NB[y.f.dev]) if (e.a === y && !e.b.pt && /^(FULL|EXSTART|EXCHANGE)$/.test(e.st) && !seen.has(e.b)) { seen.add(e.b); G.push(e.b); }
       const C = G.filter(y => y.pri > 0), was = r => C.filter(y => R[key(y)] === r); let d = best(was('DR')), b = best(was('BDR').concat(was('DR')).filter(y => y !== d)); if (!d) { d = b || best(C.slice()); b = b === d ? null : b; } if (!b) b = best(C.filter(y => y !== d));
       /* сосед с типом point-to-point в выборах не участвует, но этот конец видит его Hello и сам отводит ему место: старшему DR, младшему BDR */
-      const M = x.pas ? [] : G.flatMap(y => NB[y.f.dev].filter(e => e.a === y && e.b.pt && /^(FULL|EXSTART)$/.test(e.st))), Q = M.map(e => e.b).filter(y => y.pri > 0); if (Q.length) { const top = best([...C, ...Q]); if (!was('DR').length && !was('BDR').length && Q.includes(top)) { d = top; b = null; } else if (!b) b = best(Q); } for (const e of M) e.nr = e.b === d ? 'DR' : e.b === b ? 'BDR' : 'DROTHER';
+      const M = x.pas ? [] : G.flatMap(y => NB[y.f.dev].filter(e => e.a === y && e.b.pt && /^(FULL|EXSTART|EXCHANGE)$/.test(e.st))), Q = M.map(e => e.b).filter(y => y.pri > 0); if (Q.length) { const top = best([...C, ...Q]); if (!was('DR').length && !was('BDR').length && Q.includes(top)) { d = top; b = null; } else if (!b) b = best(Q); } for (const e of M) e.nr = e.b === d ? 'DR' : e.b === b ? 'BDR' : 'DROTHER';
       for (const y of G) { y.role = y === d ? 'DR' : y === b ? 'BDR' : 'DROTHER'; y.DR = d; y.BDR = b; R[key(y)] = y.role; live.add(key(y)); }
-      if (!d) for (const y of G) for (const e of NB[y.f.dev]) if (e.a === y && /^(FULL|EXSTART)$/.test(e.st)) e.st = '2WAY'; /* приоритет 0 у всех: выбирать некого, базой никто не обменивается */
+      if (!d) for (const y of G) for (const e of NB[y.f.dev]) if (e.a === y && /^(FULL|EXSTART|EXCHANGE)$/.test(e.st)) e.st = '2WAY'; /* приоритет 0 у всех: выбирать некого, базой никто не обменивается */
     }
     for (const k in R) if (k[0] === '' + v && !live.has(k)) delete R[k];
   }

@@ -34,7 +34,7 @@ const ring = (o = {}) => mk({
   x.g('R1', 'conf t; router ospf 1; no auto-cost reference-bandwidth; passive-interface default; end'); ok('passive-interface default', !x.t('ospf', 'R1', 'R2')); x.g('R1', 'conf t; router ospf 1; no passive-interface gi0/1; end'); ok('исключение из passive', x.t('ospf', 'R1', 'R2') && !x.t('ospf', 'R1', 'R3'));
 }
 for (const [n, o] of Object.entries({ area: { os2: 'router ospf 1\n network 10.0.0.0 0.255.255.255 area 1\n' }, таймеры: { r2: ' ip ospf hello-interval 5\n' }, маска: { m2: ' 255.255.255.128' }, MTU: { r2: ' ip mtu 1400\n' }, пароль: { r2: ' ip ospf authentication message-digest\n ip ospf message-digest-key 1 md5 A\n' }, passive: { os2: OS + ' passive-interface Gi0/1\n' }, ACL: { r2: ' ip access-group X in\n', g2: 'ip access-list extended X\n permit icmp any any\n' } })) { const x = ring(o); ok('нет соседа: ' + n, !x.t('ospf', 'R1', 'R2') && x.t('ospf', 'R1', 'R3') && x.t('ping', 'A', 'B')); }
-ok('MTU: EXSTART', /EXSTART/.test(ring({ r2: ' ip mtu 1400\n' }).g('R1', 'show ip ospf neighbor'))); { const x = ring({ r2: ' ip ospf network point-to-point\n' }); ok('тип сети: сосед есть, маршрутов нет', /FULL/.test(x.g('R1', 'show ip ospf neighbor')) && x.t('eq', 'R1', '10.0.4.0/24', 1), x.g('R1', 'show ip ospf neighbor')); }
+{ const x = ring({ r2: ' ip mtu 1400\n' }); ok('MTU: у большего EXCHANGE, у меньшего EXSTART (Cisco 13684)', /EXCHANGE/.test(x.g('R1', 'show ip ospf neighbor')) && /EXSTART/.test(x.g('R2', 'show ip ospf neighbor'))); } { const x = ring({ r2: ' ip ospf network point-to-point\n' }); ok('тип сети: сосед есть, маршрутов нет', /FULL/.test(x.g('R1', 'show ip ospf neighbor')) && x.t('eq', 'R1', '10.0.4.0/24', 1), x.g('R1', 'show ip ospf neighbor')); }
 /* DR без вытеснения, приоритет 0, смена router-id */
 {
   const r = (i, x = '') => ({ t: 'r', cfg: I('Gi0/0', `10.0.0.${i}` + M24, x) + I('Lo0', `10.9.${i}.1` + M24) + OS }), L = [['R1', 'Gi0/0', 'SW', 'Gi0/1'], ['R2', 'Gi0/0', 'SW', 'Gi0/2'], ['R3', 'Gi0/0', 'SW', 'Gi0/3']]; let x = mk({ R1: r(1), R2: r(2), R3: r(3), SW: { t: 's' } }, L);
@@ -420,5 +420,17 @@ const s7 = (o = {}) => mk({
   ok('#9 dc-8 с эталонным ремонтом проходит', t8.tests.every(t => n8.test(t)));
   const n8b = S.make(dc, i8); S.fault(n8b, t8.apply); S.patch(n8b, { ...t8.fix, DSW2: t8.fix.DSW2.replace(/ standby 30 ip 203\.0\.113\.129\n/, '') });
   ok('#9 dc-8 без standby 30 на DSW2 падает', !t8.tests.every(t => n8b.test(t)));
+}
+/* 31.12.2026: журнал OSPF и HSRP, полный show standby (Cisco 6154, 13780, 10583) */
+{
+  const x = ring({ os2: 'router ospf 1\n network 10.0.0.0 0.255.255.255 area 1\n' });
+  ok('чужую area пишет только сторона вне area 0', /mismatch area ID, from backbone area must be virtual-link but not found from 10\.0\.12\.1, GigabitEthernet0\/1/.test(x.g('R2', 'show logging')) && !/mismatch area/.test(x.g('R1', 'show logging')));
+  const y = ring(); const o = y.g('R2', 'conf t; int gi0/1; ip ospf hello-interval 5'); ok('ADJCHG называет причину', /FULL to DOWN, Neighbor Down: Dead timer expired/.test(o), o);
+  ok('сосед тоже записал потерю', /FULL to DOWN, Neighbor Down: Dead timer expired/.test(y.g('R1', 'show logging'))); ok('свой порт выключен', /Interface down or detached/.test(y.g('R1', 'conf t; int gi0/2; shutdown')));
+  const h = mk({ R1: { t: 'r', cfg: I('Gi0/0', '10.0.1.1' + M24, ' standby 1 ip 10.0.1.254\n standby 1 priority 110\n standby 1 track 1 decrement 20\n') + 'track 1 interface Gi0/1 line-protocol\n' + I('Gi0/1', '10.0.2.1' + M24, ' shutdown\n') },
+    R2: { t: 'r', cfg: I('Gi0/0', '10.0.1.2' + M24, ' standby 1 ip 10.0.1.254\n') }, R3: { t: 'r', cfg: I('Gi0/1', '10.0.2.2' + M24) }, SW: { t: 's', cfg: '' } }, [['R1', 'Gi0/0', 'SW', 'Gi0/1'], ['R2', 'Gi0/0', 'SW', 'Gi0/2'], ['R1', 'Gi0/1', 'R3', 'Gi0/1']]);
+  h.g('R2', 'conf t; int gi0/0; standby 1 preempt; end'); const s = h.g('R1', 'show standby');
+  ok('show standby: MAC, таймеры, приоритет и track', /Active virtual MAC address is 0000\.0c07\.ac01\n {4}Local virtual MAC address is 0000\.0c07\.ac01 \(v1 default\)\n {2}Hello time 3 sec, hold time 10 sec/.test(s) && /Priority 90 \(configured 110\)\n {4}Track object 1 state Down decrement 20/.test(s) && /Active router is 10\.0\.1\.2, priority 100 \(expires in/.test(s), s);
+  const z = h.g('R2', 'conf t; int gi0/0; shutdown; end; show logging'); ok('HSRP Init в журнале', /Grp 1 state Active -> Init/.test(z) && !/Init[\s\S]*Speak/.test(z), z); ok('порт выключен: Init', /State is Init \(interface down\)/.test(h.g('R2', 'show standby')));
 }
 console.log(bad ? 'ошибок ' + bad : 'всё сошлось'); process.exit(bad ? 1 : 0);

@@ -3,7 +3,7 @@ require('./engine.js'); require('./cli.js'); require('./clients/coffee.js'); req
 const S = NetSim, cl = CLIENTS[0]; let bad = 0; const B = (...a) => { bad++; console.log(...a); };
 const walk = (o, p) => { if (typeof o === 'string') { if (/[а-яё]/i.test(o) && !/\|0$/.test(p)) B(p, 'кириллица'); if (/—|–/.test(o)) B(p, 'тире', o.slice(0, 50)); return; } if (Array.isArray(o) && /[а-яё]/i.test(o[0]) && typeof o[0] === 'string' && (typeof o[1] !== 'string' || !o[1])) B(p, 'нет перевода'); if (o && typeof o === 'object') for (const k in o) walk(o[k], p + '|' + (o[k]?.id || k)); };
 walk(LESSONS, 'уроки'); walk(GUIDE, 'разборы');
-const run = (n, d, c, w) => { const s = (n.cli ||= {})[d] ||= new S.Cli(n, d); if (!s.pc && /^(show|ping|conf|tracert)/.test(c)) s.run('end'); let o = ''; for (const l of c.split('\n')) { o = s.run(l) || ''; if (/(^|\n)%(?!Portfast|Warning|[A-Zv\d_]+-\d-)|Invalid input|not recognized/.test(o)) B(w, d, l, o); } return o; };
+const run = (n, d, c, w) => { const s = (n.cli ||= {})[d] ||= new S.Cli(n, d); if (!s.pc && /^(show|ping|conf|tracert)/.test(c)) s.run('end'); let o = ''; for (const l of c.split('\n')) { o = s.run(l) || ''; if (/(^|\n)%(?!Portfast| Network not in table|Warning|[A-Zv\d_]+-\d-)|Invalid input|not recognized/.test(o)) B(w, d, l, o); } return o; };
 for (const L of LESSONS) {
   const cl = L.lab ? LABS.find(c => c.id === L.lab) : CLIENTS[0], tt = s => n.test(typeof s.test === 'function' ? { f: s.test } : { c: s.test }), n = S.make(cl, L.k); S.fault(n, L.apply); S.mark(n);
   L.steps.forEach((s, i) => { const w = L.id + ' ' + (i + 1); if (s.test && tt(s)) B(w, 'пройден заранее'); if (s.pc) { Object.assign(n.d[s.dev].pc, s.pc); n.touch(); n.S; } const o = s.c ? run(n, s.dev, s.c, w) : ''; if (s.out && !new RegExp(s.out, 'i').test(o)) B(w, 'вывод не подошёл:', o); if (s.test && !tt(s)) B(w, 'не сработало'); if (s.saved && !n.d[s.saved].saved) B(w, 'не сохранено'); if (!s.q && !s.ok) B(w, 'нет объяснения'); });
@@ -17,7 +17,10 @@ for (const [id, find, wrong] of [
   ['sshLocal', 'Lab-Admin-57', 'Wrong-Admin-57'],
   ['aaaRadius', 'acct-port 1813', 'acct-port 1814'],
   ['wiredAuth', 'acct-port 1813', 'acct-port 1814'],
-  ['svcBackup', 'ftp://lab:Copy-71@10.0.1.10/after.cfg', 'tftp:']
+  ['svcBackup', 'ftp://lab:Copy-71@10.0.1.10/after.cfg', 'tftp:'],
+  ['stfix', 'no ip route 10.2.0.0 255.255.255.0 10.21.0.2', 'exit\nconfigure terminal'],
+  ['ospffix', 'no ip mtu', 'ip ospf mtu-ignore'],
+  ['hsrpfix', 'track 1 decrement 20', 'track 1']
 ]) {
   const L = LESSONS.find(l => l.id === id), n = S.make(LABS.find(c => c.id === L.lab), L.k);
   S.fault(n, L.apply); S.mark(n);
